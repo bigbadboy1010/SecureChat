@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise native source preflight and signature CLI rules without signing or uploading.
+"""Exercise native source, signature and toolchain guards without signing or uploading.
 
 This separate integration probe requires full Xcode. Portable test discovery does
 not invoke it. Its temporary checkout and evidence are outside the repository;
@@ -49,6 +49,7 @@ class CandidateAPI(Protocol):
     def check_native_tools(self) -> str: ...
     def code_signing_requirement(self, *, distribution: bool) -> str: ...
     def codesign_verification_arguments(self, app: Path, requirement: str) -> List[str]: ...
+    def xcode_environment(self, environment: Optional[Mapping[str, str]] = None) -> Dict[str, str]: ...
     def git_environment(self) -> Dict[str, str]: ...
     def git_arguments(self, *arguments: str) -> List[str]: ...
     def capture_command(self, command: Sequence[str], *, cwd: Optional[Path] = None,
@@ -74,6 +75,20 @@ class SignatureObservation:
 
 
 @dataclass
+class ToolchainObservation:
+    name: str
+    arguments: List[str]
+    search_path: str
+    return_code: int
+    fake_rsync_arguments: List[str]
+    data_preserved: bool
+    xattr_preserved: bool
+    stdout: str
+    stderr: str
+    output_truncated: bool
+
+
+@dataclass
 class Evidence:
     schema: int = 1
     result: str = "running"
@@ -93,8 +108,10 @@ class Evidence:
     ipa_created: bool = False
     upload_attempted: bool = False
     signature_cli_verified: bool = False
+    rsync_environment_verified: bool = False
     observations: List[SourceObservation] = field(default_factory=list)
     signature_observations: List[SignatureObservation] = field(default_factory=list)
+    toolchain_observations: List[ToolchainObservation] = field(default_factory=list)
     error: Optional[str] = None
 
 
@@ -145,17 +162,21 @@ def assert_no_distribution(root: Path, state: CandidateState) -> None:
     require(not any((root / "attempts").iterdir()), "Preflight created an archive/export/upload attempt directory")
 
 
+def native_command(arguments: Sequence[str], name: str, environment: Mapping[str, str]) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            list(arguments), stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", env=dict(environment), timeout=30, check=False)
+    except subprocess.TimeoutExpired as error:
+        raise ProbeError(name + ": native command exceeded 30 seconds") from error
+    except OSError as error:
+        raise ProbeError(name + ": native command could not start: " + str(error)) from error
+
+
 def signature_command(arguments: Sequence[str], name: str, evidence: Evidence) -> subprocess.CompletedProcess[str]:
     environment = dict(os.environ)
     environment.update({"LC_ALL": "C", "LANG": "C"})
-    try:
-        completed = subprocess.run(
-            list(arguments), stdin=subprocess.DEVNULL, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", env=environment, timeout=30, check=False)
-    except subprocess.TimeoutExpired as error:
-        raise ProbeError(name + ": native signature command exceeded 30 seconds") from error
-    except OSError as error:
-        raise ProbeError(name + ": native signature command could not start: " + str(error)) from error
+    completed = native_command(arguments, name, environment)
     output_limit = 2048
     evidence.signature_observations.append(SignatureObservation(
         name=name, arguments=list(arguments), return_code=completed.returncode,
@@ -211,6 +232,83 @@ def verify_signature_cli(candidate: CandidateAPI, evidence: Evidence) -> None:
     evidence.signature_cli_verified = True
 
 
+def sanitized_probe_text(value: str, probe: Path) -> str:
+    for path in (str(probe.resolve()), str(probe)):
+        value = value.replace(path, "<TOOLCHAIN_PROBE>")
+    return value
+
+
+def verify_rsync_environment(candidate: CandidateAPI, root: Path, evidence: Evidence) -> None:
+    probe = root / "toolchain-probe"
+    source = probe / "source" / "Symbols"
+    fake_bin = probe / "untrusted-bin"
+    link_base = probe / "empty-link-base"
+    for path in (source, fake_bin, link_base):
+        path.mkdir(mode=0o700, parents=True)
+    payload = b"PrivateRoom native rsync environment regression\n"
+    payload_path = source / "probe-symbols.txt"
+    payload_path.write_bytes(payload)
+    attribute = "org.francois.PrivateRoom.RsyncProbe"
+    attribute_value = "preserved-by-apple-rsync"
+    base_environment = dict(os.environ)
+    base_environment.update({"LC_ALL": "C", "LANG": "C"})
+    trusted_environment = candidate.xcode_environment(base_environment)
+    require(trusted_environment.get("PATH") == "/usr/bin:/bin:/usr/sbin:/sbin",
+            "The production Xcode environment does not restrict tool lookup to system directories")
+    require(all(trusted_environment.get(key) == value for key, value in base_environment.items() if key != "PATH"),
+            "The production Xcode environment changed an unrelated setting")
+    attribute_setup = native_command(
+        ["/usr/bin/xattr", "-w", attribute, attribute_value, str(payload_path)], "create_synthetic_xattr", trusted_environment)
+    require(attribute_setup.returncode == 0, "Could not set the synthetic file's extended attribute")
+    fake = fake_bin / "rsync"
+    fake.write_text(
+        '#!/bin/sh\nset -eu\nprintf \'%s\\n\' "$@" > "$PRIVATEROOM_RSYNC_PROBE_MARKER"\n'
+        'printf \'%s\\n\' \'PrivateRoom probe: a PATH-selected rsync child was invoked.\' >&2\nexit 64\n',
+        encoding="utf-8")
+    fake.chmod(0o700)
+
+    # Apple's local-copy child uses an unqualified "rsync" through execvp.
+    # https://github.com/apple-oss-distributions/rsync/blob/main/openrsync/fargs.c
+    # https://github.com/apple-oss-distributions/rsync/blob/main/openrsync/main.c
+    for sanitized, name in ((False, "untrusted_path_reaches_rsync_child"),
+                            (True, "xcode_environment_preserves_copy_and_xattr")):
+        destination = probe / name
+        destination.mkdir(mode=0o700)
+        marker = probe / (name + ".called")
+        untrusted_environment = dict(base_environment)
+        untrusted_environment["PATH"] = str(fake_bin) + os.pathsep + trusted_environment["PATH"]
+        untrusted_environment["PRIVATEROOM_RSYNC_PROBE_MARKER"] = str(marker)
+        environment = candidate.xcode_environment(untrusted_environment) if sanitized else dict(untrusted_environment)
+        require(untrusted_environment["PATH"].startswith(str(fake_bin) + os.pathsep),
+                "Building the Xcode environment mutated its input mapping")
+        arguments = ["/usr/bin/rsync", "-8aPhhE", str(source), "--link-dest", str(link_base), str(destination)]
+        completed = native_command(arguments, name, environment)
+        fake_arguments = marker.read_text(encoding="utf-8").splitlines() if marker.is_file() else []
+        copied = destination / source.name / payload_path.name
+        data_preserved = copied.is_file() and copied.read_bytes() == payload
+        xattr_preserved = False
+        if copied.is_file():
+            copied_attribute = native_command(
+                ["/usr/bin/xattr", "-p", attribute, str(copied)], "read_copied_xattr", trusted_environment)
+            xattr_preserved = copied_attribute.returncode == 0 and copied_attribute.stdout.strip() == attribute_value
+        output_limit = 2048
+        evidence.toolchain_observations.append(ToolchainObservation(
+            name=name, arguments=[sanitized_probe_text(value, probe) for value in arguments],
+            search_path=sanitized_probe_text(environment.get("PATH", ""), probe), return_code=completed.returncode,
+            fake_rsync_arguments=[sanitized_probe_text(value, probe) for value in fake_arguments],
+            data_preserved=data_preserved, xattr_preserved=xattr_preserved,
+            stdout=sanitized_probe_text(completed.stdout.strip(), probe)[:output_limit],
+            stderr=sanitized_probe_text(completed.stderr.strip(), probe)[:output_limit],
+            output_truncated=len(completed.stdout.strip()) > output_limit or len(completed.stderr.strip()) > output_limit))
+        if sanitized:
+            require(completed.returncode == 0 and not marker.exists() and data_preserved and xattr_preserved,
+                    "The sanitized system-rsync copy failed, invoked the fake child or changed data/extended attributes")
+        else:
+            require(completed.returncode != 0 and "--server" in fake_arguments and "--extended-attributes" in fake_arguments,
+                    "The unsafe PATH did not reproduce Apple's local rsync child lookup with extended attributes")
+    evidence.rsync_environment_verified = True
+
+
 def run_probe(candidate: CandidateAPI, root: Path, evidence: Evidence) -> None:
     evidence.xcode_version = candidate.check_native_tools()
     evidence.app_source_commit = candidate.SOURCE_COMMIT
@@ -221,13 +319,13 @@ def run_probe(candidate: CandidateAPI, root: Path, evidence: Evidence) -> None:
     state = candidate.BuildState()
     candidate.save_state(root, state)
 
-    print("[1/5] Fetch the exact reviewed application source into an isolated checkout.", flush=True)
+    print("[1/6] Fetch the exact reviewed application source into an isolated checkout.", flush=True)
     source = candidate.ensure_source(root)
     evidence.source_sha256_before = candidate.sha256_tree(source)
     initial_state = (root / "state.json").read_bytes()
     evidence.observations.append(observe(candidate, source, "pristine_pinned_source"))
 
-    print("[2/5] Reproduce the reported empty-directory Git status and recover the same state.", flush=True)
+    print("[2/6] Reproduce the reported empty-directory Git status and recover the same state.", flush=True)
     generated = source / candidate.PROJECT / "project.xcworkspace" / "xcshareddata" / "swiftpm" / "configuration"
     generated.mkdir(parents=True, mode=0o700)
     before = observe(candidate, source, "reported_empty_directory_reproduction")
@@ -246,7 +344,7 @@ def run_probe(candidate: CandidateAPI, root: Path, evidence: Evidence) -> None:
     evidence.initial_state_preserved = True
     evidence.observations.append(observe(candidate, source, "after_empty_directory_recovery"))
 
-    print("[3/5] Run real crypto, release-gate and Xcode build-settings preflight.", flush=True)
+    print("[3/6] Run real crypto, release-gate and Xcode build-settings preflight.", flush=True)
     candidate.source_preflight(root, source)
     evidence.observations.append(observe(candidate, source, "after_first_native_preflight_before_normalization"))
     candidate.verify_source_checkout(source, "First native preflight changed the pinned source")
@@ -259,7 +357,7 @@ def run_probe(candidate: CandidateAPI, root: Path, evidence: Evidence) -> None:
     saved_state = (root / "state.json").read_bytes()
     assert_no_distribution(root, recovered)
 
-    print("[4/5] Resume and repeat the native preflight with the preserved source digest.", flush=True)
+    print("[4/6] Resume and repeat the native preflight with the preserved source digest.", flush=True)
     resumed = candidate.load_state(root)
     candidate.verify_preserved_artifacts(root, resumed)
     require(candidate.ensure_source(root) == source, "Resume replaced the isolated checkout path")
@@ -275,8 +373,12 @@ def run_probe(candidate: CandidateAPI, root: Path, evidence: Evidence) -> None:
     evidence.observations.append(observe(candidate, source, "after_resumed_native_preflight"))
     assert_no_distribution(root, candidate.load_state(root))
 
-    print("[5/5] Verify real codesign inline requirements and parse both production signing rules.", flush=True)
+    print("[5/6] Verify real codesign inline requirements and parse both production signing rules.", flush=True)
     verify_signature_cli(candidate, evidence)
+    assert_no_distribution(root, candidate.load_state(root))
+
+    print("[6/6] Reproduce rsync child PATH selection and verify the production Xcode environment preserves xattrs.", flush=True)
+    verify_rsync_environment(candidate, root, evidence)
     assert_no_distribution(root, candidate.load_state(root))
     evidence.result = "passed"
 

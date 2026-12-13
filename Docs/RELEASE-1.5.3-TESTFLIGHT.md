@@ -2,7 +2,7 @@
 
 Stand: 13. Dezember 2026. Dies ist der neue Quellkandidat, noch keine Behauptung eines akzeptierten oder installierbaren Apple-Builds.
 
-**Aktueller Lieferstand:** Der Besitzer hat **1.5.3 (20)** auf seinem Mac archiviert. Die App im Archive besteht die tatsächliche Apple-/Team-Signaturprüfung. Der korrigierte Lieferhelper besteht **101/101 portable Tests** und die echte native `codesign`-/`csreq`-Prüfung. Distributions-IPA, Apple-Upload, Verarbeitung und Testerverfügbarkeit sind weiterhin nicht belegt. Details und Nachweise stehen im letzten Abschnitt dieses Protokolls.
+**Aktueller Lieferstand:** Der Besitzer hat **1.5.3 (20)** auf seinem Mac archiviert. Der vollständige Helper bestätigt das Archive samt App-Signatur und verwendet es beim Wiederanlauf erneut. Der lokale Export scheiterte anschließend beim IPA-Packaging an einem belegten Konflikt zwischen Apples `openrsync` und dem über `PATH` ausgewählten Homebrew-rsync. Die Ursache und Korrektur stehen im letzten Abschnitt. Distributions-IPA, Apple-Upload, Verarbeitung und Testerverfügbarkeit sind weiterhin nicht belegt.
 
 ## Eigentümerauftrag
 
@@ -104,3 +104,24 @@ Die echte native Prüfung [Run 49144739919](https://github.com/bigbadboy1010/Sec
 - Zwei reale Xcode-Preflights einschließlich Wiederanlauf erhalten denselben vollständigen Source-Hash und den vorhandenen State.
 
 Die [bereinigte Evidenz](evidence/testflight-signature-cli-2026-12-13.json) enthält alle fünf Signaturbeobachtungen, die Quellhashes, den getrennt gekennzeichneten Besitzerbeleg und die verifizierte SHA-256 des CI-Artefakts. Die CI erzeugt dabei kein App-Archive, keine IPA und keinen Upload; die tatsächliche App-Signaturprüfung stammt aus dem Besitzerlauf. Der neue Standalone-Starter wurde aus einem neuen Verzeichnis ohne benachbarten Helper erfolgreich über HTTPS geladen, gegen Helper-SHA-256 `7802e293c877b1bf6c38e4f74cf458ef9e545b2b0ff01333c292a42df9fe458e` geprüft und mit `--help` ausgeführt. Der nächste Besitzerlauf setzt den autorisierten Archive-/Export-/Uploadablauf fort.
+
+## Korrektur des IPA-Packagings bei Homebrew-rsync im PATH
+
+Der Besitzerlauf am 13.12.2026 um **19:13 Uhr Europe/Vienna** erstellte ein neues Archive und bestand mit dem korrigierten Helper die vollständige Archive-Prüfung. Der Wiederanlauf um **19:14 Uhr** übernahm denselben bestätigten Versuch `20261213T181312Z-archive-a8e97ce4` aus dem vorhandenen State, statt erneut zu archivieren. Beide lokalen Exportversuche endeten mit Exit **70** und `error: exportArchive Copy failed`. Eine geprüfte IPA oder ein Upload wurde dabei nicht protokolliert.
+
+Die daraufhin vom Besitzer bereitgestellten Xcode-Pipeline-Diagnosen grenzen die Ursache eindeutig ein:
+
+- Kopieren der App und der XCFramework-Signaturen durch `/usr/bin/ditto` endete jeweils mit Exit **0**. Die Pipeline führte auch die erneute App-Signierung aus.
+- Im Schritt `IDEDistributionCreateIPAStep` startete Xcode `/usr/bin/rsync -8aPhhE` für das lokale Kopieren der Symboldateien mit `--link-dest`.
+- Dieser Aufruf scheiterte mit `rsync: on remote machine: --extended-attributes: unknown option`, anschließend `syntax or usage error ... [server=3.5.2]`.
+- `/usr/bin/rsync --version` zeigte Apples **openrsync / Protokoll 29 / rsync 2.6.9 compatible**. Die Auflösungsreihenfolge zeigte dagegen `/opt/homebrew/bin/rsync` vor `/usr/bin/rsync`. Auf dem betroffenen Datenvolume waren **86 GiB frei**.
+
+Apples Quellcode erklärt die zunächst widersprüchliche Kombination: [openrsync/fargs.c](https://github.com/apple-oss-distributions/rsync/blob/main/openrsync/fargs.c) setzt den Standardnamen des Gegenprozesses auf `rsync` und ergänzt die Apple-Option `--extended-attributes`; [openrsync/main.c](https://github.com/apple-oss-distributions/rsync/blob/main/openrsync/main.c) startet diesen Prozess über `execvp`. Auch der absolute erste Aufruf `/usr/bin/rsync` kann deshalb einen inkompatiblen Gegenprozess aus dem geerbten `PATH` starten. Die Meldung „on remote machine“ stammt hier aus diesem lokalen Zwei-Prozess-Kopiervorgang und belegt keinen Zugriff auf den Lenovo-Server.
+
+Der Helper setzt für seine Xcode-Prozesse jetzt gezielt `PATH=/usr/bin:/bin:/usr/sbin:/sbin`: Werkzeugprüfung, Build-Einstellungen, Archive, lokaler Export und Uploadexport verwenden dieselbe Umgebung. Die übrige Prozessumgebung, insbesondere Home-Verzeichnis, Xcode-Auswahl und explizite Account-/Signing-Konfiguration, wird übernommen. Die Änderung gilt nur für diese Kindprozesse; der Shell-PATH und die Homebrew-Installation werden nicht bearbeitet. Archive-/Source-/IPA-Hashformat, State-Schema, App-Pin, Buildnummer und Upload-Wiederholungsschutz bleiben erhalten.
+
+Zusätzlich zeigt der Helper bei Archive-/Exportfehlern ausgewählte, begrenzte und bereinigte Xcode-Fehlerdiagnosen. Rohoutput, Fehlerstartstatus und privates Log bleiben unverändert erhalten. Der Uploadpfad wertet weiterhin den ursprünglichen Output aus; eine Diagnosebereinigung verändert keine Einstufung als bestätigt, abgelehnt oder unklar.
+
+**112/112 portable Tests bestehen**, einschließlich elf neuer Environment-, Diagnose- und Export-/Upload-Kontrollflussprüfungen. Harmlose echte Kindprozesse bestätigen den festen PATH und die erhaltene übrige Umgebung; Exportfehler erhalten das bestätigte Archive, die State-Bytes und die bisherigen Logs. Python-3.9-Grammatik und Syntax sowie `git diff --check` bestehen. Der zusätzliche native Test stellt einen kontrollierten fremden rsync-Gegenprozess vor die Systemwerkzeuge und prüft anschließend mit dem Produktions-Environment denselben Kopiervorgang einschließlich Dateiinhalten und Extended Attributes.
+
+Für das bereits bestätigte Besitzer-Archive wurde unmittelbar ein gezielter Aufruf des bisherigen geprüften Starters mit dem festen System-PATH bereitgestellt. Sein tatsächliches Export-/Uploadergebnis und der ergänzte native Regressionstest werden getrennt dokumentiert, sobald sie vorliegen. Eine korrigierte Umgebung allein ist noch kein erfolgreicher IPA- oder Apple-Nachweis.

@@ -50,6 +50,7 @@ BUNDLE_ID = "org.francois.PrivateChat"
 TEAM_ID = "355NB9T8RJ"
 PROJECT = "PrivateChat.xcodeproj"
 SCHEME = "PrivateChat"
+SYSTEM_TOOL_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 STATE_SCHEMA = 1
 GIT_URL = "https://github.com/" + REPOSITORY + ".git"
 RUN_URL = "https://github.com/" + REPOSITORY + "/actions/runs/" + str(WORKFLOW_RUN_ID)
@@ -686,15 +687,26 @@ def ensure_source(root: Path) -> Path:
     return source
 
 
+def xcode_environment(environment: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
+    # Apple's openrsync starts a peer by name even for local copies. An inherited
+    # Homebrew rsync can reject Apple's --extended-attributes during IPA creation.
+    # https://github.com/apple-oss-distributions/rsync/blob/main/openrsync/fargs.c
+    # Limit only Xcode's child-process PATH; retain the selected Xcode, account,
+    # home directory and explicitly supplied authentication environment.
+    result = dict(os.environ if environment is None else environment)
+    result["PATH"] = SYSTEM_TOOL_PATH
+    return result
+
+
 def check_native_tools() -> str:
     require(sys.platform == "darwin", "Archiving and signing require macOS with full Xcode; guard tests can run on Linux")
     require(sys.version_info >= (3, 9), "Python 3.9 or later is required")
-    selected = capture_command(["/usr/bin/xcode-select", "-p"]).strip()
+    selected = capture_command(["/usr/bin/xcode-select", "-p"], environment=xcode_environment()).strip()
     require("CommandLineTools" not in selected, "Select a full Xcode installation in Xcode Settings before running")
-    version = capture_command(["/usr/bin/xcodebuild", "-version"]).strip()
+    version = capture_command(["/usr/bin/xcodebuild", "-version"], environment=xcode_environment()).strip()
     match = re.match(r"Xcode (\d+)(?:\.|\s)", version)
     require(match is not None and int(match.group(1)) >= 16, "Xcode 16 or newer is required for this export workflow")
-    for executable in ("/usr/bin/git", "/usr/bin/codesign", "/usr/bin/security", "/usr/bin/ditto"):
+    for executable in ("/usr/bin/git", "/usr/bin/codesign", "/usr/bin/security", "/usr/bin/ditto", "/usr/bin/rsync"):
         require(Path(executable).is_file() and os.access(executable, os.X_OK), "Required macOS tool is unavailable: " + executable)
     return version
 
@@ -709,7 +721,8 @@ def source_preflight(root: Path, source: Path) -> None:
         logged_command([sys.executable, str(source / "scripts" / script), *arguments], new_log(root, script), cwd=source, timeout=300)
     raw = capture_command(["/usr/bin/xcodebuild", "-project", str(source / PROJECT), "-scheme", SCHEME,
                            "-configuration", "Release", "-destination", "generic/platform=iOS",
-                           "-derivedDataPath", str(root / "DerivedData"), "-showBuildSettings", "-json"], cwd=source)
+                           "-derivedDataPath", str(root / "DerivedData"), "-showBuildSettings", "-json"],
+                          cwd=source, environment=xcode_environment())
     try:
         validate_build_settings(cast(object, json.loads(raw)))
     except json.JSONDecodeError as error:
@@ -851,15 +864,63 @@ def write_export_options(directory: Path, destination: str) -> Path:
     return path
 
 
+def xcode_failure_diagnostic(output: str, root: Path, auth: Optional[ASCAuth]) -> str:
+    text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", output)
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
+    lines = text.splitlines()
+    selected: List[str] = []
+    remaining = 0
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith(("[", "{", "}", "Running:", "Live log:")):
+            remaining = 0
+            continue
+        if re.search(r"(?:^|:\s)(?:fatal\s+)?error:\s|\bError Domain=(?:IDE\w+|NS(?:Cocoa|POSIX)ErrorDomain)\b",
+                     line, flags=re.IGNORECASE):
+            selected.append(line)
+            remaining = 3
+        elif remaining and stripped:
+            selected.append(line)
+            remaining -= 1
+    if not selected:
+        return "Xcode returned no selected error diagnostic; inspect the preserved log."
+    text = "\n".join(selected)
+    replacements: List[Tuple[str, str]] = []
+    if auth is not None:
+        replacements.extend(((str(auth.key_path), "<ASC_KEY_PATH>"),
+                             (auth.issuer_id, "<ASC_ISSUER>"), (auth.key_id, "<ASC_KEY_ID>")))
+    replacements.extend(((str(root), "<WORKSPACE>"), (str(Path.home()), "<HOME>")))
+    for value, replacement in replacements:
+        text = text.replace(value, replacement)
+    text = re.sub(r"(?i)\b[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}\b", "<EMAIL>", text)
+    text = re.sub(r"(?i)\bBearer\s+[^\s,;\"']+", "Bearer <REDACTED>", text)
+    text = re.sub(r"(?i)(\b(?:password|passwd|token|access[_-]?token|refresh[_-]?token|"
+                  r"secret|authorization|cookie)\b\s*[=:]\s*)(?:\"[^\"]*\"|'[^']*'|[^\s,;}]+)",
+                  r"\1<REDACTED>", text)
+    text = re.sub(r"(?i)https?://[^\s<>\"']+", "<URL>", text)
+    return "\n".join(text.splitlines()[-12:])[-4096:].strip()
+
+
+def run_xcode_command(arguments: Sequence[str], log: Path, *, root: Path, auth: Optional[ASCAuth],
+                      cwd: Path, timeout: int) -> str:
+    try:
+        return logged_command(arguments, log, cwd=cwd, environment=xcode_environment(), timeout=timeout)
+    except CommandFailure as error:
+        diagnostic = xcode_failure_diagnostic(error.output, root, auth)
+        raise CommandFailure(str(error) + "\nXcode diagnostic:\n" + diagnostic,
+                             log=error.log, output=error.output, started=error.started) from error
+
+
 def build_artifacts(root: Path, source: Path, state: BuildState, auth: Optional[ASCAuth]) -> None:
     verify_preserved_artifacts(root, state)
     if state.archive is None:
         attempt = create_attempt(root, "archive")
         archive = attempt / "PrivateRoom-1.5.3-20.xcarchive"
-        logged_command(["/usr/bin/xcodebuild", "-project", str(source / PROJECT), "-scheme", SCHEME,
+        run_xcode_command(["/usr/bin/xcodebuild", "-project", str(source / PROJECT), "-scheme", SCHEME,
                         "-configuration", "Release", "-destination", "generic/platform=iOS",
                         "-derivedDataPath", str(root / "DerivedData"), "-archivePath", str(archive),
-                        *xcode_signing_arguments(auth), "archive"], new_log(root, "archive"), cwd=source, timeout=5400)
+                        *xcode_signing_arguments(auth), "archive"], new_log(root, "archive"),
+                          root=root, auth=auth, cwd=source, timeout=5400)
         verify_archive(root, archive)
         require(sha256_source_tree(source) == state.source_sha256, "Build changed the pinned source checkout")
         state.archive = ArtifactRecord(archive.relative_to(root).as_posix(), sha256_tree(archive))
@@ -870,9 +931,10 @@ def build_artifacts(root: Path, source: Path, state: BuildState, auth: Optional[
         attempt = create_attempt(root, "export")
         options = write_export_options(attempt, "export")
         export_directory = attempt / "Distribution"
-        logged_command(["/usr/bin/xcodebuild", "-exportArchive", "-archivePath", str(archive),
+        run_xcode_command(["/usr/bin/xcodebuild", "-exportArchive", "-archivePath", str(archive),
                         "-exportPath", str(export_directory), "-exportOptionsPlist", str(options),
-                        *xcode_signing_arguments(auth)], new_log(root, "export"), cwd=source, timeout=2700)
+                        *xcode_signing_arguments(auth)], new_log(root, "export"),
+                          root=root, auth=auth, cwd=source, timeout=2700)
         ipas = [path for path in export_directory.glob("*.ipa") if path.is_file() and not path.is_symlink()]
         require(len(ipas) == 1, "Xcode must export exactly one distribution IPA")
         verify_ipa(root, ipas[0])
@@ -903,7 +965,8 @@ def upload_archive(root: Path, source: Path, state: BuildState, auth: Optional[A
     try:
         output = logged_command(["/usr/bin/xcodebuild", "-exportArchive", "-archivePath", str(archive),
                                  "-exportPath", str(attempt / "UploadOutput"), "-exportOptionsPlist", str(options),
-                                 *xcode_signing_arguments(auth)], log, cwd=source, timeout=3600)
+                                 *xcode_signing_arguments(auth)], log, cwd=source,
+                                environment=xcode_environment(), timeout=3600)
         require(not definite_export_compliance_rejection(output), "Apple reported a rejection despite a successful command exit; review required")
     except BaseException as error:
         rejected = isinstance(error, CommandFailure) and (not error.started or definite_export_compliance_rejection(error.output))
@@ -950,6 +1013,7 @@ def main(arguments: Optional[Sequence[str]] = None) -> int:
         print(toolchain)
         print("Isolated workspace: " + str(root))
         print("Signing: " + ("explicit ASC API key" if auth is not None else "existing Xcode account") + "; team " + TEAM_ID)
+        print("Xcode subprocess PATH: " + SYSTEM_TOOL_PATH)
         if not args.archive_only and not args.execute:
             print("Read-only preflight complete. No checkout, archive or upload was created.")
             print("Use --archive-only to prepare verified artifacts, or --execute for the authorized Apple upload attempt.")
