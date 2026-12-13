@@ -70,7 +70,7 @@ Der neue String Catalog verwendet Deutsch als Quellsprache und enthält Englisch
 | Native Swift-Tests und Release-Kompilierung | Werden im GitHub-iOS-Workflow gegen diesen Branch ausgeführt; ein älterer grüner Lauf gilt nicht als Nachweis |
 | Native Oberflächenbilder | Werden aus dem neuen Testlauf als Rendering-Evidence archiviert; kein physischer Bedienungstest |
 
-Die native Auswertung wird nach dem tatsächlichen Lauf um Commit, Workflow-Link und Ergebnisse ergänzt. Die neu hinzugefügten Lebenszyklustests decken insbesondere mehr als 1.000 Receipt-Abschlüsse, exakte Wiederholungen nach Neustart, Kapazitätsgrenzen, Fehler beim Speichern, Entwurfsrennen, lokale Löschung/Wiederzustellung und Laden erst nach Authentifizierung ab.
+Der erste vollständige native Lauf [49128432313](https://github.com/bigbadboy1010/SecureChat/actions/runs/49128432313) stoppte vor XCTest, weil Xcodes Script-Sandbox den Zugriff auf `ARTIFACTS.json` abwies. Die gelesenen Dateien und Verzeichnisse sind nun einzeln als Build-Eingaben deklariert; `ENABLE_USER_SCRIPT_SANDBOXING` bleibt aktiv. Dieser fehlgeschlagene Lauf zählt nicht als Test-Pass. Die CI kompiliert künftig App/Tests und Release vor dem Simulatorstart, verwendet eine frische temporäre Simulator-Datenbasis und begrenzt den Boot auf zehn Minuten. Die native Auswertung wird nach dem tatsächlichen korrigierten Lauf um Commit, Workflow-Link und Ergebnisse ergänzt. Die neu hinzugefügten Lebenszyklustests decken insbesondere mehr als 1.000 Receipt-Abschlüsse, exakte Wiederholungen nach Neustart, Kapazitätsgrenzen, Fehler beim Speichern, Entwurfsrennen, lokale Löschung/Wiederzustellung und Laden erst nach Authentifizierung ab.
 
 ## Verbleibende Arbeit und klare Grenzen
 

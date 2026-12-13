@@ -1,5 +1,7 @@
 # Encryption declaration - candidate 1.5.2 (19)
 
+> Historical October record. On 13 December 2026, App Store Connect shows the ANSSI document uploaded on 20 October, still **In Review** with no approved key value. The statement below that a document is missing is no longer current. See [candidate-20 TestFlight preparation](RELEASE-1.5.3-TESTFLIGHT.md) for the observed status and new owner request.
+
 Status: technical dossier prepared; not a government approval, signed filing, Apple export-compliance code or legal classification. No new build has been uploaded. Build 18's OS-only answer must not be reused for build 19. The owner has instructed that all declarations be completed accurately before publication.
 
 ## Factual answers supported by this source tree

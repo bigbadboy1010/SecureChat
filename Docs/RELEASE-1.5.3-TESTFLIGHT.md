@@ -1,0 +1,45 @@
+# PrivateRoom 1.5.3 (20): TestFlight-Vorbereitung
+
+Stand: 13. Dezember 2026. Dies ist der neue Quellkandidat, noch keine Behauptung eines akzeptierten oder installierbaren Apple-Builds.
+
+## Eigentümerauftrag
+
+Nach der Beauftragung der technischen und optischen Korrekturen hat der Eigentümer ausdrücklich verlangt, den neuen Build nach erfolgreicher technischer Prüfung zu TestFlight hochzuladen, damit er getestet werden kann. Die buildbezogene Upload-Autorisierung in `Config/SecurityReleaseGate.json` ist deshalb auf **1.5.3 (20)** aktualisiert. Der frühere tatsächliche Uploadfehler von Build 19 bleibt als Historie erhalten.
+
+Die Autorisierung ist von technischen Prüfungen, Apple-Compliance und tatsächlicher Tester-Verfügbarkeit getrennt. Es werden weder eine unabhängige Sicherheitsprüfung noch eine Apple-Freigabe behauptet. Der allgemeine Distributions-Gate bleibt geschlossen, solange seine Nachweise fehlen. Der Upload-only-Check lässt ausschließlich den explizit autorisierten Build und die ehrliche Erklärung nicht ausgenommener Verschlüsselung zu.
+
+## Tatsächlich in App Store Connect beobachtet
+
+- App: PrivateRoom, Bundle `org.francois.PrivateChat`, Apple-App-ID `6779635165`.
+- Aktuell testbar: **1.5.1 (18)**, Status **Testing**, mit bestehenden internen und externen Gruppen.
+- Build 19 ist nicht als erfolgreich verarbeiteter Upload sichtbar.
+- Das ANSSI-Dokument ist inzwischen **vorhanden** und wurde am **20.10.2026** hochgeladen. Die historische Aussage, die Unterlage fehle, ist überholt.
+- Apple zeigt für dieses Dokument weiterhin **In Review** und keinen genehmigten Key Value. Der private Nachweis und seine Referenznummer werden nicht in dieses öffentliche Repository kopiert.
+- Der vorhandene Xcode-Cloud-Workflow **PrivateRoom — iOS Simulator QA** verwendet ein separates QA-Repository, baut einen Simulator und hat keine Archive-/TestFlight-Postaktion. Er ist daher kein bereits vorhandener signierter Uploadweg für diesen SecureChat-Branch.
+
+Quellen: [TestFlight](https://appstoreconnect.apple.com/apps/6779635165/testflight/ios), [App-Information und Verschlüsselungsunterlagen](https://appstoreconnect.apple.com/apps/6779635165/distribution/info). Die Aussagen beschreiben die am 13.12. tatsächlich sichtbare Oberfläche; sie sind keine neue behördliche oder rechtliche Einstufung.
+
+## Technischer Lieferstand
+
+Die Quelländerungen, neuen Regressionen und Grenzen stehen im [Remediation-Bericht](REMEDIATION-2026-12-13.md). Die Kryptobibliotheken für Gerät und beide Simulatorarchitekturen sind aus den gepinnten Quellen gebaut und mit einem Schema-2-Manifest an genau diese Quellen gebunden. Der Build prüft diese Bindung auch lokal vor dem Kompilieren.
+
+Der neue Workflow **PrivateRoom — Manual TestFlight Review** wurde im bestehenden Produkt gespeichert:
+
+- Repository: `bigbadboy1010/SecureChat`; exakter manueller Branch `fix/privateroom-review-20261213`.
+- Projekt/Scheme: `PrivateChat.xcodeproj` / `PrivateChat`.
+- Aktion: **Archive – iOS**, Distribution Preparation **App Store Connect**.
+- Nächste produktweite Buildnummer: **20**, von Apple bestätigt.
+- Clean Build; angezeigte aktuelle Release-Umgebung Xcode 27.2 / macOS 27.2.1.
+- Keine automatische Testergruppenaktion. Der ältere Simulator-QA-Workflow blieb unverändert.
+
+[Vorbereiteter Cloud-Workflow](https://appstoreconnect.apple.com/teams/c0f24b9e-ebab-4ce8-b18c-8f089b9c1b8c/xcode-cloud/products/d6214269-52b9-4f25-9865-ec668c5efed4/workflows/e6004f88-9adf-44e9-ba6d-1a056ecde75b).
+
+Ein Simulator-Erfolg gilt nicht als signiertes Archiv, und ein Archiv gilt nicht als von Apple akzeptierter Upload. Die neue TestFlight-Anforderung wird erst als erledigt bezeichnet, wenn Apple den konkreten Build tatsächlich verarbeitet hat und er für die beabsichtigten Tester verfügbar ist.
+
+## Unveränderte korrekte Deklaration
+
+`ITSAppUsesNonExemptEncryption` bleibt **true**. Kein erfundener `ITSEncryptionExportComplianceCode` wird hinzugefügt. Die inzwischen eingereichte Unterlage wird nicht durch eine technische Zusammenfassung ersetzt. Ob Apple den neuen Upload bereits akzeptiert, muss der tatsächliche Uploadversuch beziehungsweise eine sichtbare Freigabe zeigen; der historische Fehler **90592** allein ist kein neuer Uploadnachweis.
+
+## Runner-Verfügbarkeit
+
+Der Eigentümer hat am 13.12. zusätzlich den Lenovo-Runner angeboten. Die tatsächlich geprüfte GitHub-Seite `SecureChat → Settings → Actions → Runners` zeigt für dieses Repository **keine konfigurierten self-hosted Runner**. Es wurden weder Runner registriert noch Berechtigungen verändert. Der native Durchlauf nutzt GitHub macOS; das signierte Archiv den vorhandenen Apple-Account in Xcode Cloud.

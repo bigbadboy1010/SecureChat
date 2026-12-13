@@ -4,7 +4,7 @@
 
 A private space for conversations: an iPhone/iPad messenger with encrypted local storage, deliberate contact verification and a clear account of its limits.
 
-**Development status, 13 December 2026:** the current remediation candidate is **1.5.3 (20)**, based on the unmerged 1.5.2 (19) security branch. It updates vodozemac to 0.11.2, repairs receipt/outbox and deletion lifecycles, delays sensitive-state loading until unlock, and improves the adaptive chat/pairing interface. Implementation details, migration rules, current validation evidence and remaining work are recorded in [the remediation report](Docs/REMEDIATION-2026-12-13.md).
+**Development status, 13 December 2026:** the current remediation candidate is **1.5.3 (20)**, based on the unmerged 1.5.2 (19) security branch. It updates vodozemac to 0.11.2, repairs receipt/outbox and deletion lifecycles, delays sensitive-state loading until unlock, and improves the adaptive chat/pairing interface. Implementation details, migration rules, current validation evidence and remaining work are recorded in [the remediation report](Docs/REMEDIATION-2026-12-13.md). The owner has requested TestFlight delivery after technical validation; the actual [Apple/compliance and upload preparation status](Docs/RELEASE-1.5.3-TESTFLIGHT.md) is tracked separately.
 
 This is a source candidate, not an accepted production release. The existing security/distribution gate remains closed: independent integration review, physical two-device interoperability, coordinated relay rollout and Apple encryption declarations require separate evidence. Historical simulator/build results are not acceptance of candidate 20. No independent audit, TestFlight availability or live backend upgrade is claimed by this change.
 

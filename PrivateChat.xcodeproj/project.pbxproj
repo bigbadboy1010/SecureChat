@@ -191,9 +191,30 @@
             buildActionMask = 2147483647;
             files = ();
             inputPaths = (
-                "$(SRCROOT)/scripts/crypto-artifacts.py",
                 "$(SRCROOT)/Crypto/PrivateRoomOlm",
+                "$(SRCROOT)/Crypto/PrivateRoomOlm/ARTIFACTS.json",
+                "$(SRCROOT)/Crypto/PrivateRoomOlm/Cargo.lock",
+                "$(SRCROOT)/Crypto/PrivateRoomOlm/Cargo.toml",
+                "$(SRCROOT)/Crypto/PrivateRoomOlm/build-xcframework.sh",
+                "$(SRCROOT)/Crypto/PrivateRoomOlm/include",
+                "$(SRCROOT)/Crypto/PrivateRoomOlm/include/PrivateRoomOlm.h",
+                "$(SRCROOT)/Crypto/PrivateRoomOlm/include/module.modulemap",
+                "$(SRCROOT)/Crypto/PrivateRoomOlm/rust-toolchain.toml",
+                "$(SRCROOT)/Crypto/PrivateRoomOlm/src",
+                "$(SRCROOT)/Crypto/PrivateRoomOlm/src/lib.rs",
                 "$(SRCROOT)/Vendor/PrivateRoomOlm.xcframework",
+                "$(SRCROOT)/Vendor/PrivateRoomOlm.xcframework/Info.plist",
+                "$(SRCROOT)/Vendor/PrivateRoomOlm.xcframework/ios-arm64",
+                "$(SRCROOT)/Vendor/PrivateRoomOlm.xcframework/ios-arm64/Headers",
+                "$(SRCROOT)/Vendor/PrivateRoomOlm.xcframework/ios-arm64/Headers/PrivateRoomOlm.h",
+                "$(SRCROOT)/Vendor/PrivateRoomOlm.xcframework/ios-arm64/Headers/module.modulemap",
+                "$(SRCROOT)/Vendor/PrivateRoomOlm.xcframework/ios-arm64/libprivateroom_olm.a",
+                "$(SRCROOT)/Vendor/PrivateRoomOlm.xcframework/ios-arm64_x86_64-simulator",
+                "$(SRCROOT)/Vendor/PrivateRoomOlm.xcframework/ios-arm64_x86_64-simulator/Headers",
+                "$(SRCROOT)/Vendor/PrivateRoomOlm.xcframework/ios-arm64_x86_64-simulator/Headers/PrivateRoomOlm.h",
+                "$(SRCROOT)/Vendor/PrivateRoomOlm.xcframework/ios-arm64_x86_64-simulator/Headers/module.modulemap",
+                "$(SRCROOT)/Vendor/PrivateRoomOlm.xcframework/ios-arm64_x86_64-simulator/libprivateroom_olm.a",
+                "$(SRCROOT)/scripts/crypto-artifacts.py",
             );
             name = "Verify crypto artifacts";
             outputPaths = ();

@@ -56,6 +56,19 @@ jobs:
           plutil -lint Config/Info.plist
           plutil -lint PrivateChat/PrivacyInfo.xcprivacy
 
+      - name: Compile the app and tests before simulator startup
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild -project PrivateChat.xcodeproj -scheme PrivateChat -configuration Debug -derivedDataPath build/DerivedData -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build-for-testing 2>&1 | tee build-test-compile.log
+
+      - name: Release compile gate
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild -project PrivateChat.xcodeproj -scheme PrivateChat -configuration Release -derivedDataPath build/DerivedData -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee build-release.log
+
       - name: Select Xcode-SDK-compatible iPhone simulator
         shell: bash
         run: |
@@ -80,29 +93,31 @@ jobs:
           PY
           )"
           echo "SIMULATOR_UDID=$UDID" >> "$GITHUB_ENV"
-          xcrun simctl boot "$UDID" || true
-          xcrun simctl bootstatus "$UDID" -b
+          # This is an ephemeral GitHub-hosted simulator, never an owner device.
+          # Discard stale image data before boot so migration cannot reuse it.
+          xcrun simctl erase "$UDID"
+          xcrun simctl boot "$UDID"
+          SIMULATOR_UDID="$UDID" python3 - <<'PYBOOT'
+          import os, subprocess
+          try:
+              subprocess.run(["xcrun", "simctl", "bootstatus", os.environ["SIMULATOR_UDID"], "-b"], check=True, timeout=600)
+          except subprocess.TimeoutExpired:
+              raise SystemExit("Simulator boot exceeded 10 minutes; app/test compilation already completed separately.")
+          PYBOOT
           xcodebuild -project PrivateChat.xcodeproj -scheme PrivateChat -showdestinations
           echo "Using iPhone simulator $UDID"
 
-      - name: Build and test on simulator
+      - name: Run the compiled simulator tests
         shell: bash
         run: |
           set -o pipefail
-          mkdir -p build
-          xcodebuild -project PrivateChat.xcodeproj -scheme PrivateChat -configuration Debug -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" -resultBundlePath build/PrivateRoom-tests.xcresult CODE_SIGNING_ALLOWED=NO clean test 2>&1 | tee build-test.log
-
-      - name: Release compile gate
-        shell: bash
-        run: |
-          set -o pipefail
-          xcodebuild -project PrivateChat.xcodeproj -scheme PrivateChat -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee build-release.log
+          xcodebuild -project PrivateChat.xcodeproj -scheme PrivateChat -configuration Debug -derivedDataPath build/DerivedData -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" -destination-timeout 180 -parallel-testing-enabled NO -resultBundlePath build/PrivateRoom-tests.xcresult CODE_SIGNING_ALLOWED=NO test-without-building 2>&1 | tee build-test.log
 
       - name: Export native rendering evidence
         if: always()
         shell: bash
         run: |
-          if [ -d build/PrivateRoom-tests.xcresult ]; then
+          if [ -f build/PrivateRoom-tests.xcresult/Info.plist ]; then
             xcrun xcresulttool export attachments --path build/PrivateRoom-tests.xcresult --output-path build/screenshots
           fi
 
@@ -113,6 +128,7 @@ jobs:
           name: securechat-xcode-logs
           path: |
             build-test.log
+            build-test-compile.log
             build-release.log
             build/PrivateRoom-tests.xcresult/
             build/screenshots/
