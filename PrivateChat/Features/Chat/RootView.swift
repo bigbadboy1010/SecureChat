@@ -62,7 +62,7 @@ private struct UnlockView: View {
                             .font(.largeTitle.weight(.bold))
                             .tracking(-0.8)
                             .foregroundStyle(SecureChatDesign.textPrimary)
-                        Text("Dein privater Raum.")
+                        Text("Dein privater Raum")
                             .font(.title3)
                             .foregroundStyle(SecureChatDesign.textSecondary)
                     }

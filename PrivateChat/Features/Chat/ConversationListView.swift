@@ -292,7 +292,7 @@ struct ConversationListView: View {
                     } label: {
                         HStack(spacing: 6) {
                             if isConnecting { ProgressView() }
-                            Text(isConnecting ? "Verbinden …" : "Verbinden")
+                            Text(isConnecting ? "Verbindung wird aufgebaut …" : "Verbinden")
                         }
                         .frame(minHeight: 44)
                     }

@@ -875,29 +875,6 @@
         }
       }
     },
-    "Dein privater Raum.": {
-      "extractionState": "manual",
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dein privater Raum."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your private space."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Votre espace privé."
-          }
-        }
-      }
-    },
     "Wähle einen Chat oder beginne ein neues Gespräch.": {
       "extractionState": "manual",
       "localizations": {
@@ -1634,25 +1611,25 @@
         }
       }
     },
-    "Verbinden …": {
+    "Verbindung wird aufgebaut …": {
       "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Verbinden …"
+            "value": "Verbindung wird aufgebaut …"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connecting…"
+            "value": "Establishing connection…"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connexion…"
+            "value": "Établissement de la connexion…"
           }
         }
       }
