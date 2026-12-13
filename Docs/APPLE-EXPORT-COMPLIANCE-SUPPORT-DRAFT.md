@@ -5,7 +5,7 @@ Stand: **13. Dezember 2026**. **Vollständig vorbereitet, nicht gesendet.** Der 
 ## Empfänger und Grundlage
 
 - Empfänger: **Apple Developer Support**, Thema App Store Connect / Export Compliance.
-- Offizieller Kontaktweg: [Contact Apple Developer Support](https://developer.apple.com/contact/), verlinkt in Apples Anleitung zur Verschlüsselungsdokumentation.
+- Offizieller Kontaktweg: [Contact Apple Developer Support](https://developer.apple.com/contact/), verlinkt in Apples Anleitung zur Verschlüsselungsdokumentation. Die tatsächlich gewählte Kategorie ist **App Setup → Encryption → Email**; [Formular](https://developer.apple.com/contact/topic/SC1110/subtopic/30067/solution/CONTACT.EML.SNR/details).
 - App: **PrivateRoom**, Apple-App-ID **6779635165**, Bundle **org.francois.PrivateChat**, Team **355NB9T8RJ**.
 - [Live-App-Information](https://appstoreconnect.apple.com/apps/6779635165/distribution/info) und [TestFlight](https://appstoreconnect.apple.com/apps/6779635165/testflight/ios).
 - Grundlage: Besitzer-Uploadlog vom 13.12.2026 und anschließend gelesene App-Store-Connect-Oberfläche. Das Dokument wurde am 20.10.2026 hochgeladen, sein aktuell sichtbarer Status ist **In Review**, Key Value **„–“**. Daraus wird keine lückenlose Statushistorie seit dem Uploaddatum abgeleitet.
@@ -43,6 +43,24 @@ Please let us know which additional information you need. We can provide the rel
 
 Thank you,
 Francois
+
+## Vollständig vorbereitete Formularfelder
+
+Das authentifizierte Apple-Supportformular ist ausgefüllt und für die Fortsetzung erhalten. **Send message wurde nicht betätigt.** Name und Apple-Account stammen aus den vorhandenen schreibgeschützten Accountfeldern; die Accountadresse wird hier nicht veröffentlicht. Das Formular besitzt kein eigenes Betrefffeld; der oben dokumentierte Betreff dient der Zuordnung des Entwurfs.
+
+| Feld | Eingetragener Wert |
+|---|---|
+| Apple ID of the App | `6779635165` |
+| Date and time issue last occurred | `13 December 2026, 18:21:28 UTC (19:21:28 CET)` |
+| Message | Vollständiger unveränderter Nachrichtentext aus dem vorigen Abschnitt |
+
+**Steps to reproduce:**
+
+1. Open App Store Connect for PrivateRoom (app ID 6779635165) and inspect App Information > App Encryption Documentation. The document uploaded on 20 October 2026 currently shows In Review and Key Value '-'.
+2. Archive version 1.5.3 (20) with Xcode 27.0 (27A266a). Export a distribution IPA and verify its signing, provisioning profile, bundle identity and entitlements; these local checks pass.
+3. Upload the same verified archive using xcodebuild -exportArchive with App Store Connect distribution and destination=upload.
+4. After the package/SPI analysis, Xcode reports Invalid Export Compliance Code and exits with code 70.
+5. In the subsequent App Store Connect check, build 20 was not shown in the latest Build Uploads/TestFlight list. Build 18 remains Testing.
 
 ## Veröffentlichung und Fortsetzung
 
