@@ -57,3 +57,12 @@ Der direkte SSH-Verbindungsversuch aus der aktuellen Arbeitsumgebung scheiterte 
 ## Voraussetzung für Nachrichten zwischen zwei Geräten
 
 Der live beobachtete Relay-Stand ist **0.2.2+4ad9d06**. Der neue Client benötigt den vorbereiteten **0.3-Vertrag** für Kontaktfreigabe, Prekeys und Protokoll 4. Ein kompatibler Serverrollout und der tatsächliche Zwei-Geräte-Austausch sind noch nicht belegt. Der vorbereitete neue Server würde alte Build-18-Geräte wegen der erforderlichen Empfängerfreigaben beim Senden/Abrufen blockieren; ein unkoordinierter Austausch des gemeinsamen Hosts ist deshalb kein geeigneter Testweg. Details und aktuelle Grenzen: [Relay-Kompatibilität](RELAY-1.5.3-COMPATIBILITY.md).
+
+## Nachprüfung der veröffentlichten Lieferwerkzeuge
+
+Am 13.12.2026 nach Veröffentlichung des Standalone-Launchers wurde der PR-Head `8fac6bf1752e56e8d9c7dff2bdcdf1837658e9ba` erneut vollständig durch GitHub Actions geprüft. Beide Joblogs weisen Checkout des PR-Mergecommits `67d9bcc81e25bacb0aa2aaa2c72c7f57ef21dab2` aus. Der Vergleich mit dem unveränderlichen App-Pin `1faa2632aff9d2413321f87265c2a5a5bd47fca6` zeigt ausschließlich Änderungen an vier Dokumenten und drei Lieferwerkzeug-/Testdateien.
+
+- [iOS-CI 49136583120](https://github.com/bigbadboy1010/SecureChat/actions/runs/49136583120), Job 151151793631: Crypto-Neubau, Debug/Testbundle, iPhoneOS Release, **233/233 XCTest (0 Fehler)** und Rendering-Export erfolgreich. `TEST EXECUTE SUCCEEDED` am 13.12. um 18:04:16 MEZ; die neuen Renderings wurden in dieser Nachprüfung nicht erneut visuell abgenommen.
+- [Dependency-CI 49136583172](https://github.com/bigbadboy1010/SecureChat/actions/runs/49136583172), Job 151151632673: **75/75 Python-Tests**, **7/7 Rust-Tests**, Advisory-/Lizenz-/SBOM- und Secret-Material-Prüfschritte erfolgreich.
+
+Damit ist auch der veröffentlichte Lieferwerkzeugstand durch CI abgesichert. Der App- und Helper-Pin sowie die unveränderten Freigabegates bleiben bestehen. Diese Nachprüfung ist kein signiertes Archive und kein Apple-Uploadbeleg. Bei der Nachprüfung stand kein autorisierter nativer Mac oder authentifizierter App-Store-Connect-Zugriff zur Verfügung; die früheren Apple-UI-Beobachtungen werden daher nicht als erneut live bestätigt ausgegeben. Kein neuer Cloudstart, Upload, Testergruppenwechsel oder Relay-Rollout wurde ausgelöst.
