@@ -66,3 +66,19 @@ Am 13.12.2026 nach Veröffentlichung des Standalone-Launchers wurde der PR-Head 
 - [Dependency-CI 49136583172](https://github.com/bigbadboy1010/SecureChat/actions/runs/49136583172), Job 151151632673: **75/75 Python-Tests**, **7/7 Rust-Tests**, Advisory-/Lizenz-/SBOM- und Secret-Material-Prüfschritte erfolgreich.
 
 Damit ist auch der veröffentlichte Lieferwerkzeugstand durch CI abgesichert. Der App- und Helper-Pin sowie die unveränderten Freigabegates bleiben bestehen. Diese Nachprüfung ist kein signiertes Archive und kein Apple-Uploadbeleg. Bei der Nachprüfung stand kein autorisierter nativer Mac oder authentifizierter App-Store-Connect-Zugriff zur Verfügung; die früheren Apple-UI-Beobachtungen werden daher nicht als erneut live bestätigt ausgegeben. Kein neuer Cloudstart, Upload, Testergruppenwechsel oder Relay-Rollout wurde ausgelöst.
+
+## Korrektur des lokalen Mac-Preflights
+
+Der erste tatsächliche Besitzerlauf mit **Xcode 27.0 (27A266a)** am 13.12. bestand Download-/Helper-Hashprüfung, GitHub-CI-Prüfung, Source-Fetch, Kryptomanifest und Upload-only-Gate. Er stoppte anschließend mit `Preflight changed the isolated source`, noch vor Archive oder Upload.
+
+Die anschließende Besitzerdiagnose zeigte keine geänderte versionierte Datei. `git status --ignored=matching` meldete ausschließlich `PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/`. Die Dateisystemliste belegte genau drei **leere Verzeichnisse**, keine zusätzlichen Dateien:
+
+- `PrivateChat.xcodeproj/project.xcworkspace/xcshareddata`
+- `PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/swiftpm`
+- `PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/configuration`
+
+Git meldet diese ignorierte Leerhierarchie bereits als Statusänderung. Der bisherige Helper behandelte sie fälschlich wie eine Quelländerung und gab den konkreten Git-Status nach dem Preflight nicht aus.
+
+Der korrigierte Helper prüft zuerst die Checkout-Identität, inspiziert die vollständige bekannte Hierarchie und entfernt ausschließlich diese leeren Ordner mit `rmdir`. Verzeichnisdeskriptoren und `O_NOFOLLOW` verhindern ein Folgen von Symlinks. Dateien, zusätzliche Unterordner, Nutzerschemes und tatsächliche Quelländerungen bleiben gesperrt; ihre relativen Pfade werden bei Ablehnung angezeigt. Anschließend gelten dieselbe strenge Git-Prüfung und derselbe vollständige Source-Hash wie vorher. Archive-/IPA-Hashes, State-Schema, App-Pin `1faa2632` und Buildnummer 20 bleiben unverändert.
+
+**92/92 portable Tests bestehen**, darunter 17 neue Tests mit echten temporären Git-Repositories für den Fehler und den vorhandenen Wiederanlaufzustand. Beim gemeldeten Abbruch war noch kein Source-Hash gespeichert; der bestehende State und die Logs werden übernommen. Eine neue separate macOS-CI prüft den tatsächlichen Xcode-Preflight zweimal einschließlich Wiederanlauf, ohne Signing oder Upload. Ihr reales Ergebnis wird nach Abschluss ergänzt.

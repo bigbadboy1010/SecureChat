@@ -11,7 +11,7 @@ Python 3.9+ and a configured, signed-in Xcode installation are required.
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -486,7 +486,7 @@ def stored_path(root: Path, relative: str) -> Path:
 def verify_preserved_artifacts(root: Path, state: BuildState) -> None:
     source = root / "source"
     if state.source_sha256 is not None:
-        require(sha256_tree(source) == state.source_sha256, "Source content changed after the recorded preflight")
+        require(sha256_source_tree(source) == state.source_sha256, "Source content changed after the recorded preflight")
     if state.archive is not None:
         path = stored_path(root, state.archive.relative_path)
         require(sha256_tree(path) == state.archive.sha256, "Preserved archive changed; resume/upload blocked")
@@ -581,6 +581,95 @@ def git_arguments(*arguments: str) -> List[str]:
             "-c", "submodule.recurse=false", "-c", "fetch.fsckObjects=true", *arguments]
 
 
+def normalize_generated_xcode_directories(source: Path) -> Tuple[str, ...]:
+    """Remove only the three observed empty SwiftPM directories, never files.
+
+    Xcode 27 creates this hierarchy during -showBuildSettings. Git reports the
+    ignored directory even when it contains no files. The caller verifies the
+    checkout identity before invoking this normalization in production.
+    Directory descriptors keep all operations anchored; no link is followed.
+    """
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    removed: List[str] = []
+    with ExitStack() as descriptors:
+        try:
+            source_descriptor = os.open(source, flags)
+        except OSError as error:
+            raise CandidateError("Unsafe isolated source directory: " + str(source)) from error
+        descriptors.callback(os.close, source_descriptor)
+
+        def open_directory(parent: int, name: str, relative: str) -> Optional[int]:
+            try:
+                descriptor = os.open(name, flags, dir_fd=parent)
+            except FileNotFoundError:
+                return None
+            except OSError as error:
+                raise CandidateError("Unsafe Xcode workspace directory: " + relative) from error
+            descriptors.callback(os.close, descriptor)
+            return descriptor
+
+        project_descriptor = open_directory(source_descriptor, PROJECT, PROJECT)
+        if project_descriptor is None:
+            return ()
+        workspace_relative = PROJECT + "/project.xcworkspace"
+        workspace_descriptor = open_directory(project_descriptor, "project.xcworkspace", workspace_relative)
+        if workspace_descriptor is None:
+            return ()
+
+        parent = workspace_descriptor
+        relative = workspace_relative
+        candidates: List[Tuple[int, str, str]] = []
+        for name, allowed_children in (("xcshareddata", {"swiftpm"}),
+                                       ("swiftpm", {"configuration"}),
+                                       ("configuration", set())):
+            relative += "/" + name
+            descriptor = open_directory(parent, name, relative)
+            if descriptor is None:
+                break
+            children = set(os.listdir(descriptor))
+            unexpected = sorted(children - allowed_children)
+            require(not unexpected, "Unexpected Xcode workspace content; no files will be removed: "
+                    + ", ".join(relative + "/" + child for child in unexpected[:8]))
+            candidates.append((parent, name, relative))
+            parent = descriptor
+
+        # Inspect the complete permitted hierarchy before removing anything.
+        # rmdir also refuses a file appearing between inspection and removal.
+        for parent, name, relative in reversed(candidates):
+            try:
+                os.rmdir(name, dir_fd=parent)
+            except OSError as error:
+                raise CandidateError("Xcode workspace directory is no longer empty or accessible: " + relative) from error
+            removed.append(relative)
+    return tuple(removed)
+
+
+def verify_source_checkout(source: Path, context: str = "Isolated source checkout is not pristine") -> None:
+    environment = git_environment()
+    require(source.is_dir() and not source.is_symlink() and (source / ".git").is_dir()
+            and not (source / ".git").is_symlink(), "Unsafe isolated Git checkout")
+    require(capture_command(git_arguments("remote", "get-url", "origin"), cwd=source, environment=environment).strip() == GIT_URL,
+            "Isolated checkout has an unexpected origin")
+    require(capture_command(git_arguments("rev-parse", "HEAD"), cwd=source, environment=environment).strip() == SOURCE_COMMIT,
+            "Isolated checkout HEAD is not the pinned candidate")
+    removed = normalize_generated_xcode_directories(source)
+    status = capture_command(git_arguments("status", "--porcelain=v1", "--untracked-files=all", "--ignored=matching"),
+                             cwd=source, environment=environment)
+    require(not status.strip(), context + "; no source files will be overwritten:\n" + status[:8000])
+    require(not (source / ".gitmodules").exists(), "Unreviewed submodule checkout is not supported")
+    if removed:
+        print("Removed " + str(len(removed)) + " generated empty Xcode workspace directories.", flush=True)
+
+
+def sha256_source_tree(source: Path) -> str:
+    generated = source / PROJECT / "project.xcworkspace" / "xcshareddata"
+    if generated.exists() or generated.is_symlink():
+        # Verify the Git identity before any cleanup during resume. Preserve the
+        # original full-tree digest format and every archive/IPA/state guard.
+        verify_source_checkout(source)
+    return sha256_tree(source)
+
+
 def ensure_source(root: Path) -> Path:
     source = root / "source"
     environment = git_environment()
@@ -593,16 +682,7 @@ def ensure_source(root: Path) -> Path:
                        new_log(root, "fetch"), cwd=temporary, environment=environment, timeout=600)
         capture_command(git_arguments("checkout", "--quiet", "--detach", SOURCE_COMMIT), cwd=temporary, environment=environment)
         temporary.rename(source)
-    require(source.is_dir() and not source.is_symlink() and (source / ".git").is_dir()
-            and not (source / ".git").is_symlink(), "Unsafe isolated Git checkout")
-    require(capture_command(git_arguments("remote", "get-url", "origin"), cwd=source, environment=environment).strip() == GIT_URL,
-            "Isolated checkout has an unexpected origin")
-    require(capture_command(git_arguments("rev-parse", "HEAD"), cwd=source, environment=environment).strip() == SOURCE_COMMIT,
-            "Isolated checkout HEAD is not the pinned candidate")
-    status = capture_command(git_arguments("status", "--porcelain=v1", "--untracked-files=all", "--ignored=matching"),
-                             cwd=source, environment=environment)
-    require(not status.strip(), "Isolated source checkout is not pristine; no existing files will be overwritten:\n" + status[:4000])
-    require(not (source / ".gitmodules").exists(), "Unreviewed submodule checkout is not supported")
+    verify_source_checkout(source)
     return source
 
 
@@ -740,7 +820,7 @@ def build_artifacts(root: Path, source: Path, state: BuildState, auth: Optional[
                         "-derivedDataPath", str(root / "DerivedData"), "-archivePath", str(archive),
                         *xcode_signing_arguments(auth), "archive"], new_log(root, "archive"), cwd=source, timeout=5400)
         verify_archive(root, archive)
-        require(sha256_tree(source) == state.source_sha256, "Build changed the pinned source checkout")
+        require(sha256_source_tree(source) == state.source_sha256, "Build changed the pinned source checkout")
         state.archive = ArtifactRecord(archive.relative_to(root).as_posix(), sha256_tree(archive))
         save_state(root, state)
     archive = stored_path(root, cast(ArtifactRecord, state.archive).relative_path)
@@ -849,9 +929,8 @@ def main(arguments: Optional[Sequence[str]] = None) -> int:
                 resume_upload_action(state.upload_status, args.retry_failed_upload)
             source = ensure_source(root)
             source_preflight(root, source)
-            require(not capture_command(git_arguments("status", "--porcelain=v1", "--untracked-files=all", "--ignored=matching"),
-                                        cwd=source, environment=git_environment()).strip(), "Preflight changed the isolated source")
-            source_hash = sha256_tree(source)
+            verify_source_checkout(source, "Preflight changed the isolated source")
+            source_hash = sha256_source_tree(source)
             require(state.source_sha256 is None or state.source_sha256 == source_hash, "Pinned source changed since the saved state")
             state.source_sha256, state.run_attempt, state.toolchain = source_hash, proof.run_attempt, toolchain
             save_state(root, state)

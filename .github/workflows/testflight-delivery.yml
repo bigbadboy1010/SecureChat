@@ -1,0 +1,53 @@
+name: testflight-delivery
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/testflight-delivery.yml
+      - scripts/build-testflight-candidate.py
+      - scripts/PrivateRoom-Build20.command
+      - scripts/tests/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight-delivery-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-preflight:
+    name: Native Mac preflight and resume without signing
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PRIVATE_ROOM_TOOLING_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+
+      - name: Exercise actual pinned-source Xcode preflight and resume
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/tests/native_testflight_preflight.py --output "$RUNNER_TEMP/privateroom-native-preflight"
+
+      - name: Preserve native preflight evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: privateroom-native-preflight-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            ${{ runner.temp }}/privateroom-native-preflight/evidence.json
+            ${{ runner.temp }}/privateroom-native-preflight/logs/
+            ${{ runner.temp }}/privateroom-native-preflight/state.json
+            ${{ runner.temp }}/privateroom-native-preflight/release-build-settings.json
+          if-no-files-found: warn
+          retention-days: 90
