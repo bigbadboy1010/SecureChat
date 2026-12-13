@@ -86,6 +86,16 @@ def main() -> int:
         metadata = json.loads(raw)
         if not isinstance(metadata, dict):
             raise ValueError("Cargo metadata must be an object")
+        packages = metadata.get("packages")
+        if not isinstance(packages, list):
+            raise ValueError("Cargo packages are missing")
+        expected_inventory = sorted(
+            ({key: package.get(key) for key in ("name", "version", "license", "repository")}
+             for package in packages if isinstance(package, dict) and package.get("source")),
+            key=lambda package: (str(package["name"]), str(package["version"])))
+        inventory = json.loads((BRIDGE / "DEPENDENCIES.json").read_text(encoding="utf-8"))
+        if inventory != expected_inventory:
+            raise ValueError("Reviewed dependency/license inventory differs from the locked Cargo graph")
         result = generate(metadata)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

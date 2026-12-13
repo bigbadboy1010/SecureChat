@@ -10,7 +10,7 @@ Updated: 13 December 2026. Scope: the iOS client in this repository. Historical 
 - `Crypto/PrivateRoomOlm/DEPENDENCIES.json` and `licenses/` retain registry-package metadata and upstream license notices.
 - `scripts/generate-client-sbom.py` reads `cargo metadata --locked`, including resolved dependency edges, rather than assuming an empty SwiftPM dependency list means the application has no dependencies.
 
-The current lock resolves 79 registry packages plus the local bridge. The CycloneDX 1.5 document includes their identities, versions, package URLs, available SPDX expressions, repository links, dependency edges and the lockfile SHA-256. It does not claim to inventory Apple SDK internals or the separately maintained relay. No private local source paths are emitted.
+The current lock resolves 79 registry packages plus the local bridge. The CycloneDX 1.5 document includes their identities, versions, package URLs, available SPDX expressions, repository links, dependency edges and the lockfile SHA-256. It does not claim to inventory Apple SDK internals or the separately maintained relay. No private local source paths are emitted. Generation also rejects drift between the actual locked packages and the committed dependency/license inventory. The bundled `ThirdPartyCryptoNotices.txt` is generated from that inventory and the full upstream license texts; CI checks it with `scripts/generate-crypto-notices.py --check`. After a reviewed dependency/license update, regenerate it with `python3 scripts/generate-crypto-notices.py`.
 
 ## Running validation
 
@@ -20,6 +20,7 @@ cargo +1.90.0 test --locked --manifest-path Crypto/PrivateRoomOlm/Cargo.toml
 cargo +1.90.0 install cargo-audit --version 0.23.0 --locked
 scripts/dep-audit.sh
 scripts/sbom-generate.sh
+python3 scripts/generate-crypto-notices.py --check
 python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
 ```
 

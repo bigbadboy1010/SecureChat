@@ -2,7 +2,7 @@ import Foundation
 
 /// Local deletion decisions must survive relay retries and process restarts.
 /// Only authenticated incoming message identities are retained; no body is stored.
-struct MessageDeletionTombstone: Codable, Equatable {
+nonisolated struct MessageDeletionTombstone: Codable, Equatable, Sendable {
     let senderID: String
     let messageID: UUID
     let expiresAt: Date
@@ -10,14 +10,14 @@ struct MessageDeletionTombstone: Codable, Equatable {
     var key: String { senderID + "/" + messageID.uuidString.lowercased() }
 }
 
-struct MessageCryptoDeletion: Codable, Equatable, Hashable {
+nonisolated struct MessageCryptoDeletion: Codable, Equatable, Hashable, Sendable {
     let messageID: UUID
     let peerID: String
 }
 
 /// History and deletion decisions are encrypted and committed together.
 /// Cleanup journals cover the separate draft, attachment and crypto stores.
-struct MessageStoreSnapshot: Codable, Equatable {
+nonisolated struct MessageStoreSnapshot: Codable, Equatable, Sendable {
     let version: Int
     var conversations: [StoredConversation]
     var deletionTombstones: [MessageDeletionTombstone]
@@ -66,7 +66,7 @@ struct MessageStoreSnapshot: Codable, Equatable {
     }
 }
 
-enum MessageDeliveryStatus: String, Codable, Equatable, CaseIterable {
+nonisolated enum MessageDeliveryStatus: String, Codable, Equatable, CaseIterable, Sendable {
     case queued
     case sending
     case sentToRelay
@@ -120,13 +120,13 @@ enum TransportMode: String, Codable, Equatable, CaseIterable {
     case relayAllowed
 }
 
-enum ChatAttachmentKind: String, Codable, Equatable {
+nonisolated enum ChatAttachmentKind: String, Codable, Equatable, Sendable {
     case image
     case video
     case document
 }
 
-struct ChatAttachment: Codable, Equatable, Identifiable {
+nonisolated struct ChatAttachment: Codable, Equatable, Identifiable, Sendable {
     let id: UUID
     let kind: ChatAttachmentKind
     let fileName: String
@@ -134,7 +134,7 @@ struct ChatAttachment: Codable, Equatable, Identifiable {
     let byteCount: Int
 }
 
-struct ChatMessage: Identifiable, Codable, Equatable {
+nonisolated struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id
         case conversationID
@@ -218,7 +218,7 @@ struct ChatMessage: Identifiable, Codable, Equatable {
     }
 }
 
-struct Conversation: Identifiable, Codable, Equatable {
+nonisolated struct Conversation: Identifiable, Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id
         case title
@@ -284,7 +284,7 @@ struct Conversation: Identifiable, Codable, Equatable {
     }
 }
 
-struct StoredConversation: Identifiable, Codable, Equatable {
+nonisolated struct StoredConversation: Identifiable, Codable, Equatable, Sendable {
     var id: UUID { conversation.id }
     var conversation: Conversation
     var messages: [ChatMessage]

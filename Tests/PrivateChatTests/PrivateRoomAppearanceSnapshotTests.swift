@@ -122,10 +122,16 @@ final class PrivateRoomAppearanceSnapshotTests: XCTestCase {
                 bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
             context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
         }
-        let colors = stride(from: 0, to: pixels.count, by: 4).map { offset in
-            UInt32(pixels[offset]) << 16 | UInt32(pixels[offset + 1]) << 8 | UInt32(pixels[offset + 2])
+        var colors = Set<UInt32>()
+        colors.reserveCapacity(side * side)
+        for offset in stride(from: 0, to: pixels.count, by: 4) {
+            let red: UInt32 = UInt32(pixels[offset]) << 16
+            let green: UInt32 = UInt32(pixels[offset + 1]) << 8
+            let blue: UInt32 = UInt32(pixels[offset + 2])
+            let color: UInt32 = red | green | blue
+            colors.insert(color)
         }
-        return Set(colors).count
+        return colors.count
     }
 
     @MainActor

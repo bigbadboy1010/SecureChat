@@ -44,6 +44,9 @@ jobs:
           mkdir -p build
           cargo +1.90.0 audit --file Crypto/PrivateRoomOlm/Cargo.lock --json > build/audit.json
 
+      - name: Validate bundled upstream license notices
+        run: python3 scripts/generate-crypto-notices.py --check
+
       - name: Generate the actual dependency graph
         run: python3 scripts/generate-client-sbom.py
 
