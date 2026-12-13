@@ -743,8 +743,7 @@ def signed_entitlements(app: Path) -> Mapping[str, object]:
         raise CandidateError("Cannot read the signed app entitlements") from error
 
 
-def verify_signed_app(root: Path, app: Path, *, distribution: bool) -> None:
-    validate_app_info(read_plist(app / "Info.plist"))
+def code_signing_requirement(*, distribution: bool) -> str:
     requirement = 'anchor apple generic and certificate leaf[subject.OU] = "' + TEAM_ID + '"'
     if distribution:
         # Apple's WWDR CPS identifies .1.4 as iPhone Software Submission
@@ -752,8 +751,50 @@ def verify_signed_app(root: Path, app: Path, *, distribution: bool) -> None:
         # non-debug entitlements alone do not prove a distribution identity.
         # https://images.apple.com/certificateauthority/pdf/Apple_WWDR_CPS_v3.0.pdf
         requirement += ' and certificate leaf[field.1.2.840.113635.100.6.1.4] exists'
-    logged_command(["/usr/bin/codesign", "--verify", "--deep", "--strict", "--verbose=2", "-R", requirement, str(app)],
-                   new_log(root, "verify-distribution-signature" if distribution else "verify-archive-signature"), timeout=180)
+    return requirement
+
+
+def codesign_verification_arguments(app: Path, requirement: str) -> List[str]:
+    require(bool(requirement.strip()) and not requirement.lstrip().startswith("=") and "\0" not in requirement,
+            "Expected nonempty code-signing requirement text without an inline prefix")
+    # -R accepts a filename unless its value starts with '='. With argv lists,
+    # the prefix must be part of the value, not shell-style option punctuation.
+    # https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements
+    return ["/usr/bin/codesign", "--verify", "--deep", "--strict", "--verbose=2",
+            "-R", "=" + requirement.strip(), str(app)]
+
+
+def signature_failure_diagnostic(output: str, root: Path, app: Path) -> str:
+    lines = output.splitlines()
+    if lines and re.fullmatch(r"\d{4}-\d{2}-\d{2}T[0-9:.+\-]+Z?", lines[0].strip()):
+        lines.pop(0)
+    if lines:
+        try:
+            header = json.loads(lines[0])
+            if isinstance(header, list) and all(isinstance(item, str) for item in header):
+                lines.pop(0)
+        except (ValueError, TypeError):
+            pass
+    text = "\n".join(lines)
+    text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
+    for path, replacement in ((app, "<APP>"), (root, "<WORKSPACE>"), (Path.home(), "<HOME>")):
+        text = text.replace(str(path), replacement)
+    diagnostic = "\n".join(line for line in text.splitlines() if line.strip())
+    diagnostic = "\n".join(diagnostic.splitlines()[-12:])[-4096:].strip()
+    return diagnostic or "codesign returned no additional diagnostic; inspect the preserved log."
+
+
+def verify_signed_app(root: Path, app: Path, *, distribution: bool) -> None:
+    validate_app_info(read_plist(app / "Info.plist"))
+    arguments = codesign_verification_arguments(app, code_signing_requirement(distribution=distribution))
+    try:
+        logged_command(arguments,
+                       new_log(root, "verify-distribution-signature" if distribution else "verify-archive-signature"), timeout=180)
+    except CommandFailure as error:
+        diagnostic = signature_failure_diagnostic(error.output, root, app)
+        raise CommandFailure(str(error) + "\nSignature verification diagnostic:\n" + diagnostic,
+                             log=error.log, output=error.output, started=error.started) from error
     validate_entitlements(signed_entitlements(app), distribution=distribution)
     if distribution:
         profile = app / "embedded.mobileprovision"

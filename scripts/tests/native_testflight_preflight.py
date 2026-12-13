@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the real pinned-source Mac preflight without signing or uploading.
+"""Exercise native source preflight and signature CLI rules without signing or uploading.
 
 This separate integration probe requires full Xcode. Portable test discovery does
 not invoke it. Its temporary checkout and evidence are outside the repository;
@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 from typing import Dict, List, Mapping, Optional, Protocol, Sequence, cast
@@ -46,6 +47,8 @@ class CandidateAPI(Protocol):
     def save_state(self, root: Path, state: CandidateState) -> None: ...
     def load_state(self, root: Path) -> CandidateState: ...
     def check_native_tools(self) -> str: ...
+    def code_signing_requirement(self, *, distribution: bool) -> str: ...
+    def codesign_verification_arguments(self, app: Path, requirement: str) -> List[str]: ...
     def git_environment(self) -> Dict[str, str]: ...
     def git_arguments(self, *arguments: str) -> List[str]: ...
     def capture_command(self, command: Sequence[str], *, cwd: Optional[Path] = None,
@@ -58,6 +61,16 @@ class SourceObservation:
     git_status: str
     ignored_files: List[str]
     workspace_entries: List[str]
+
+
+@dataclass
+class SignatureObservation:
+    name: str
+    arguments: List[str]
+    return_code: int
+    stdout: str
+    stderr: str
+    output_truncated: bool
 
 
 @dataclass
@@ -79,7 +92,9 @@ class Evidence:
     archive_created: bool = False
     ipa_created: bool = False
     upload_attempted: bool = False
+    signature_cli_verified: bool = False
     observations: List[SourceObservation] = field(default_factory=list)
+    signature_observations: List[SignatureObservation] = field(default_factory=list)
     error: Optional[str] = None
 
 
@@ -130,6 +145,72 @@ def assert_no_distribution(root: Path, state: CandidateState) -> None:
     require(not any((root / "attempts").iterdir()), "Preflight created an archive/export/upload attempt directory")
 
 
+def signature_command(arguments: Sequence[str], name: str, evidence: Evidence) -> subprocess.CompletedProcess[str]:
+    environment = dict(os.environ)
+    environment.update({"LC_ALL": "C", "LANG": "C"})
+    try:
+        completed = subprocess.run(
+            list(arguments), stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", env=environment, timeout=30, check=False)
+    except subprocess.TimeoutExpired as error:
+        raise ProbeError(name + ": native signature command exceeded 30 seconds") from error
+    except OSError as error:
+        raise ProbeError(name + ": native signature command could not start: " + str(error)) from error
+    output_limit = 2048
+    evidence.signature_observations.append(SignatureObservation(
+        name=name, arguments=list(arguments), return_code=completed.returncode,
+        stdout=completed.stdout.strip()[:output_limit], stderr=completed.stderr.strip()[:output_limit],
+        output_truncated=len(completed.stdout.strip()) > output_limit or len(completed.stderr.strip()) > output_limit))
+    return completed
+
+
+def inline_requirement_argument(arguments: Sequence[str]) -> str:
+    require(arguments.count("-R") == 1, "The production verification command must contain exactly one -R option")
+    requirement_index = arguments.index("-R") + 1
+    require(requirement_index < len(arguments), "The production verification command is missing its requirement")
+    requirement = arguments[requirement_index]
+    require(requirement.startswith("=") and len(requirement) > 1,
+            "The production verification command must pass an explicit inline requirement")
+    return requirement
+
+
+def verify_signature_cli(candidate: CandidateAPI, evidence: Evidence) -> None:
+    target = Path("/usr/bin/true")
+    require(target.is_file(), "The Apple-signed system binary /usr/bin/true is unavailable")
+    arguments = candidate.codesign_verification_arguments(target, "anchor apple")
+    inline_requirement = inline_requirement_argument(arguments)
+    positive = signature_command(arguments, "apple_anchor_accepts_system_binary", evidence)
+    require(positive.returncode == 0, "The production command did not accept the Apple-signed system binary")
+
+    legacy_arguments = list(arguments)
+    legacy_arguments[legacy_arguments.index("-R") + 1] = inline_requirement[1:]
+    legacy = signature_command(legacy_arguments, "legacy_missing_inline_prefix_reproduced", evidence)
+    legacy_output = (legacy.stdout + "\n" + legacy.stderr).lower()
+    require(legacy.returncode != 0 and "no such file or directory" in legacy_output
+            and "invalid requirement specification" in legacy_output,
+            "The missing-prefix regression did not reproduce the observed requirement-file error")
+
+    wrong_identifier = 'anchor apple and identifier "org.francois.PrivateRoom.CodesignNegativeProbe"'
+    negative_arguments = candidate.codesign_verification_arguments(target, wrong_identifier)
+    inline_requirement_argument(negative_arguments)
+    negative = signature_command(negative_arguments, "wrong_identifier_rejected_as_requirement", evidence)
+    negative_output = (negative.stdout + "\n" + negative.stderr).lower()
+    require(negative.returncode != 0 and "failed to satisfy" in negative_output
+            and "invalid requirement specification" not in negative_output
+            and "no such file or directory" not in negative_output,
+            "A syntactically valid but incorrect identifier was not rejected by requirement evaluation")
+
+    for distribution, name in ((False, "archive_product_requirement_parses"),
+                               (True, "distribution_product_requirement_parses")):
+        requirement = candidate.code_signing_requirement(distribution=distribution)
+        product_arguments = candidate.codesign_verification_arguments(target, requirement)
+        parsed = signature_command(
+            ["/usr/bin/csreq", "-r", inline_requirement_argument(product_arguments), "-t"], name, evidence)
+        require(parsed.returncode == 0 and bool(parsed.stdout.strip()),
+                name + ": Apple's requirement compiler rejected the production requirement")
+    evidence.signature_cli_verified = True
+
+
 def run_probe(candidate: CandidateAPI, root: Path, evidence: Evidence) -> None:
     evidence.xcode_version = candidate.check_native_tools()
     evidence.app_source_commit = candidate.SOURCE_COMMIT
@@ -140,13 +221,13 @@ def run_probe(candidate: CandidateAPI, root: Path, evidence: Evidence) -> None:
     state = candidate.BuildState()
     candidate.save_state(root, state)
 
-    print("[1/4] Fetch the exact reviewed application source into an isolated checkout.", flush=True)
+    print("[1/5] Fetch the exact reviewed application source into an isolated checkout.", flush=True)
     source = candidate.ensure_source(root)
     evidence.source_sha256_before = candidate.sha256_tree(source)
     initial_state = (root / "state.json").read_bytes()
     evidence.observations.append(observe(candidate, source, "pristine_pinned_source"))
 
-    print("[2/4] Reproduce the reported empty-directory Git status and recover the same state.", flush=True)
+    print("[2/5] Reproduce the reported empty-directory Git status and recover the same state.", flush=True)
     generated = source / candidate.PROJECT / "project.xcworkspace" / "xcshareddata" / "swiftpm" / "configuration"
     generated.mkdir(parents=True, mode=0o700)
     before = observe(candidate, source, "reported_empty_directory_reproduction")
@@ -165,7 +246,7 @@ def run_probe(candidate: CandidateAPI, root: Path, evidence: Evidence) -> None:
     evidence.initial_state_preserved = True
     evidence.observations.append(observe(candidate, source, "after_empty_directory_recovery"))
 
-    print("[3/4] Run real crypto, release-gate and Xcode build-settings preflight.", flush=True)
+    print("[3/5] Run real crypto, release-gate and Xcode build-settings preflight.", flush=True)
     candidate.source_preflight(root, source)
     evidence.observations.append(observe(candidate, source, "after_first_native_preflight_before_normalization"))
     candidate.verify_source_checkout(source, "First native preflight changed the pinned source")
@@ -178,7 +259,7 @@ def run_probe(candidate: CandidateAPI, root: Path, evidence: Evidence) -> None:
     saved_state = (root / "state.json").read_bytes()
     assert_no_distribution(root, recovered)
 
-    print("[4/4] Resume and repeat the native preflight with the preserved source digest.", flush=True)
+    print("[4/5] Resume and repeat the native preflight with the preserved source digest.", flush=True)
     resumed = candidate.load_state(root)
     candidate.verify_preserved_artifacts(root, resumed)
     require(candidate.ensure_source(root) == source, "Resume replaced the isolated checkout path")
@@ -192,6 +273,10 @@ def run_probe(candidate: CandidateAPI, root: Path, evidence: Evidence) -> None:
     require((root / "state.json").read_bytes() == saved_state, "Read-only resume changed the saved source state")
     evidence.saved_source_state_preserved = True
     evidence.observations.append(observe(candidate, source, "after_resumed_native_preflight"))
+    assert_no_distribution(root, candidate.load_state(root))
+
+    print("[5/5] Verify real codesign inline requirements and parse both production signing rules.", flush=True)
+    verify_signature_cli(candidate, evidence)
     assert_no_distribution(root, candidate.load_state(root))
     evidence.result = "passed"
 
