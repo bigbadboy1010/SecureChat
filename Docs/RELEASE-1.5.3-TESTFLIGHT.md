@@ -2,6 +2,8 @@
 
 Stand: 13. Dezember 2026. Dies ist der neue Quellkandidat, noch keine Behauptung eines akzeptierten oder installierbaren Apple-Builds.
 
+**Aktueller Lieferstand:** Der Besitzer hat **1.5.3 (20)** auf seinem Mac archiviert. Die App im Archive besteht die tatsächliche Apple-/Team-Signaturprüfung. Der korrigierte Lieferhelper besteht **101/101 portable Tests** und die echte native `codesign`-/`csreq`-Prüfung. Distributions-IPA, Apple-Upload, Verarbeitung und Testerverfügbarkeit sind weiterhin nicht belegt. Details und Nachweise stehen im letzten Abschnitt dieses Protokolls.
+
 ## Eigentümerauftrag
 
 Nach der Beauftragung der technischen und optischen Korrekturen hat der Eigentümer ausdrücklich verlangt, den neuen Build nach erfolgreicher technischer Prüfung zu TestFlight hochzuladen, damit er getestet werden kann. Die buildbezogene Upload-Autorisierung in `Config/SecurityReleaseGate.json` ist deshalb auf **1.5.3 (20)** aktualisiert. Der frühere tatsächliche Uploadfehler von Build 19 bleibt als Historie erhalten.
@@ -40,7 +42,7 @@ Der neue Workflow **PrivateRoom — Manual TestFlight Review** wurde im bestehen
 
 Die anschließende Live-Prüfung der [Cloud-Buildübersicht](https://appstoreconnect.apple.com/teams/c0f24b9e-ebab-4ce8-b18c-8f089b9c1b8c/xcode-cloud/products/d6214269-52b9-4f25-9865-ec668c5efed4/groups) am 13.12. zeigte **Usage Limit Reached**. Laut Apple ist das Monatskontingent ausgeschöpft und wird am **11. Januar 2027** zurückgesetzt. Es wurde kein kostenpflichtiges Upgrade vorgenommen und noch kein neuer Cloud-Build gestartet. Die Produktnummer 20 blieb bei dieser Prüfung verfügbar. Diese Kontingentsperre ist von Apples noch offener Verschlüsselungsprüfung getrennt.
 
-Als alternativer Lieferweg ist ein vollständiger lokaler Mac-Helper implementiert, der an den geprüften Commit gebunden ist. Dabei bleiben Projektidentität, Buildnummer, Verschlüsselungsdeklaration und Prüfnachweise erhalten; ein neues Cloud-Abonnement ist dafür nicht erforderlich. **75/75 portable Python-Tests** bestehen, einschließlich 71 neuer Liefer-/Resume-Prüfungen und vier bestehender Kryptomanifest-Tests. Der echte lokale Archiv-/Signing-/Uploadlauf wurde noch nicht ausgeführt. Der konkrete lokale Ablauf steht im [TestFlight-Runbook](IOS-TESTFLIGHT-RUNBOOK.md).
+Als alternativer Lieferweg wurde ein vollständiger lokaler Mac-Helper implementiert, der an den geprüften Commit gebunden ist. Dabei bleiben Projektidentität, Buildnummer, Verschlüsselungsdeklaration und Prüfnachweise erhalten; ein neues Cloud-Abonnement ist dafür nicht erforderlich. Zum Zeitpunkt dieser ersten Implementierung bestanden **75/75 portable Python-Tests**, einschließlich 71 neuer Liefer-/Resume-Prüfungen und vier bestehender Kryptomanifest-Tests; der lokale Mac-Lauf stand damals noch aus. Seine späteren Ergebnisse und Korrekturen sind unten protokolliert. Der konkrete lokale Ablauf steht im [TestFlight-Runbook](IOS-TESTFLIGHT-RUNBOOK.md).
 
 Ein Simulator-Erfolg gilt nicht als signiertes Archiv, und ein Archiv gilt nicht als von Apple akzeptierter Upload. Die neue TestFlight-Anforderung wird erst als erledigt bezeichnet, wenn Apple den konkreten Build tatsächlich verarbeitet hat und er für die beabsichtigten Tester verfügbar ist.
 
@@ -91,4 +93,14 @@ Der Besitzer führte denselben rein lesenden Befehl anschließend mit `-R '=anch
 
 Der gemeinsame Argument-Builder kennzeichnet die Regeln für Archive und Distributions-App nun ausdrücklich als Inline-Text. Apple-Anchor, Team, `--deep`, `--strict`, zusätzliche Distribution-Zertifikatsregel, Entitlements und Profilprüfung bleiben erhalten. Die korrekte Argumentform ist in [Apple TN3127](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements) dokumentiert. Bei einem künftigen `codesign`-Fehler zeigt der Helper außerdem einen begrenzten, um lokale Pfade bereinigten Diagnoseauszug direkt im Terminal; die vollständigen lokalen Logs bleiben verfügbar und der Fehler bricht weiterhin ab.
 
-**101/101 portable Tests bestehen**, einschließlich neun neuer Signatur-/Diagnose-/Kontrollflussprüfungen. Ein nach fehlgeschlagener Zusatzprüfung noch nicht im State bestätigtes Archive wird nicht nachträglich als verifiziert übernommen. Der erneute Besitzerlauf benutzt weiterhin denselben App-Pin und dieselbe Buildnummer. Die ergänzte native CI prüft die tatsächliche `codesign`-/`csreq`-Semantik ohne Besitzerzertifikate; ihr reales Ergebnis wird nach Abschluss ergänzt.
+**101/101 portable Tests bestehen**, einschließlich neun neuer Signatur-/Diagnose-/Kontrollflussprüfungen. Ein nach fehlgeschlagener Zusatzprüfung noch nicht im State bestätigtes Archive wird nicht nachträglich als verifiziert übernommen. Der erneute Besitzerlauf benutzt weiterhin denselben App-Pin und dieselbe Buildnummer; er kann ein neues Archive im vorhandenen Workspace erstellen und die bisherigen Versuche und Logs erhalten.
+
+Die echte native Prüfung [Run 49144739919](https://github.com/bigbadboy1010/SecureChat/actions/runs/49144739919), Job `151177640444`, ist am **13.12.2026 um 19:07 Uhr Europe/Vienna** mit **success** abgeschlossen. Verwendet wurde **Xcode 26.6 (17F113)**. Der geprüfte Helper-Commit `af0144eb84be8ff160337e91ec26e6068df20746` und der ausgeführte PR-Merge `babe8d3a426df559c90664a9756f11003e1ba856` besitzen denselben Tree `b7419282c6184bb06fb7e0eb25e3b95143fbca3d`.
+
+- Ein Apple-signiertes Systemprogramm besteht die korrigierte Inline-Apple-Anchor-Regel mit dem tatsächlichen Produktions-Argument-Builder.
+- Ohne das führende `=` wird der gemeldete Dateiname-/Syntaxfehler reproduziert.
+- Eine syntaktisch korrekte, aber falsche Identifier-Regel wird von `codesign` inhaltlich abgelehnt.
+- Die tatsächlichen Team-/Archive- und Distribution-Regeln werden von `csreq` erfolgreich geparst.
+- Zwei reale Xcode-Preflights einschließlich Wiederanlauf erhalten denselben vollständigen Source-Hash und den vorhandenen State.
+
+Die [bereinigte Evidenz](evidence/testflight-signature-cli-2026-12-13.json) enthält alle fünf Signaturbeobachtungen, die Quellhashes, den getrennt gekennzeichneten Besitzerbeleg und die verifizierte SHA-256 des CI-Artefakts. Die CI erzeugt dabei kein App-Archive, keine IPA und keinen Upload; die tatsächliche App-Signaturprüfung stammt aus dem Besitzerlauf. Der neue Standalone-Starter wurde aus einem neuen Verzeichnis ohne benachbarten Helper erfolgreich über HTTPS geladen, gegen Helper-SHA-256 `7802e293c877b1bf6c38e4f74cf458ef9e545b2b0ff01333c292a42df9fe458e` geprüft und mit `--help` ausgeführt. Der nächste Besitzerlauf setzt den autorisierten Archive-/Export-/Uploadablauf fort.

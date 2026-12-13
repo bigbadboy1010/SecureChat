@@ -1,13 +1,13 @@
 #!/bin/bash
 # Standalone launcher for the owner-authorized, immutable Build 20 upload.
-# Includes the native preflight repair for Xcode's empty SwiftPM directories.
+# Includes the native preflight and inline codesign requirement repairs.
 set -euo pipefail
 umask 077
 
 SCRIPT_DIRECTORY="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
 CANDIDATE_LOCAL_HELPER="${SCRIPT_DIRECTORY}/build-testflight-candidate.py"
-CANDIDATE_HELPER_URL='https://raw.githubusercontent.com/bigbadboy1010/SecureChat/2071c99e65e9ec425a39e20e7c267197f9bd9b9f/scripts/build-testflight-candidate.py'
-CANDIDATE_HELPER_SHA256='5598760e7e34bdc26198110e524792aa535e06a6be585a7c0ad14ba7f40002e3'
+CANDIDATE_HELPER_URL='https://raw.githubusercontent.com/bigbadboy1010/SecureChat/af0144eb84be8ff160337e91ec26e6068df20746/scripts/build-testflight-candidate.py'
+CANDIDATE_HELPER_SHA256='7802e293c877b1bf6c38e4f74cf458ef9e545b2b0ff01333c292a42df9fe458e'
 CANDIDATE_TEMP_DIRECTORY=''
 CANDIDATE_PYTHON=''
 

@@ -1,0 +1,178 @@
+{
+  "app_source_commit": "1faa2632aff9d2413321f87265c2a5a5bd47fca6",
+  "archive_created": false,
+  "completed_at": "2026-12-13T18:07:48+00:00",
+  "error": null,
+  "initial_state_preserved": true,
+  "ipa_created": false,
+  "observations": [
+    {
+      "git_status": "",
+      "ignored_files": [],
+      "stage": "pristine_pinned_source",
+      "workspace_entries": []
+    },
+    {
+      "git_status": "!! PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/\n",
+      "ignored_files": [],
+      "stage": "reported_empty_directory_reproduction",
+      "workspace_entries": [
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata",
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/swiftpm",
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/configuration"
+      ]
+    },
+    {
+      "git_status": "",
+      "ignored_files": [],
+      "stage": "after_empty_directory_recovery",
+      "workspace_entries": []
+    },
+    {
+      "git_status": "!! PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/\n",
+      "ignored_files": [],
+      "stage": "after_first_native_preflight_before_normalization",
+      "workspace_entries": [
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata",
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/swiftpm",
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/configuration"
+      ]
+    },
+    {
+      "git_status": "!! PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/\n",
+      "ignored_files": [],
+      "stage": "after_resumed_native_preflight_before_normalization",
+      "workspace_entries": [
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata",
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/swiftpm",
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/configuration"
+      ]
+    },
+    {
+      "git_status": "",
+      "ignored_files": [],
+      "stage": "after_resumed_native_preflight",
+      "workspace_entries": []
+    }
+  ],
+  "result": "passed",
+  "saved_source_state_preserved": true,
+  "schema": 1,
+  "signature_cli_verified": true,
+  "signature_observations": [
+    {
+      "arguments": [
+        "/usr/bin/codesign",
+        "--verify",
+        "--deep",
+        "--strict",
+        "--verbose=2",
+        "-R",
+        "=anchor apple",
+        "/usr/bin/true"
+      ],
+      "name": "apple_anchor_accepts_system_binary",
+      "output_truncated": false,
+      "return_code": 0,
+      "stderr": "/usr/bin/true: valid on disk\n/usr/bin/true: satisfies its Designated Requirement\n/usr/bin/true: explicit requirement satisfied",
+      "stdout": ""
+    },
+    {
+      "arguments": [
+        "/usr/bin/codesign",
+        "--verify",
+        "--deep",
+        "--strict",
+        "--verbose=2",
+        "-R",
+        "anchor apple",
+        "/usr/bin/true"
+      ],
+      "name": "legacy_missing_inline_prefix_reproduced",
+      "output_truncated": false,
+      "return_code": 1,
+      "stderr": "anchor apple: No such file or directory\ninvalid requirement specification",
+      "stdout": ""
+    },
+    {
+      "arguments": [
+        "/usr/bin/codesign",
+        "--verify",
+        "--deep",
+        "--strict",
+        "--verbose=2",
+        "-R",
+        "=anchor apple and identifier \"org.francois.PrivateRoom.CodesignNegativeProbe\"",
+        "/usr/bin/true"
+      ],
+      "name": "wrong_identifier_rejected_as_requirement",
+      "output_truncated": false,
+      "return_code": 3,
+      "stderr": "/usr/bin/true: valid on disk\n/usr/bin/true: satisfies its Designated Requirement\ntest-requirement: code failed to satisfy specified code requirement(s)",
+      "stdout": ""
+    },
+    {
+      "arguments": [
+        "/usr/bin/csreq",
+        "-r",
+        "=anchor apple generic and certificate leaf[subject.OU] = \"355NB9T8RJ\"",
+        "-t"
+      ],
+      "name": "archive_product_requirement_parses",
+      "output_truncated": false,
+      "return_code": 0,
+      "stderr": "",
+      "stdout": "anchor apple generic and certificate leaf[subject.OU] = \"355NB9T8RJ\""
+    },
+    {
+      "arguments": [
+        "/usr/bin/csreq",
+        "-r",
+        "=anchor apple generic and certificate leaf[subject.OU] = \"355NB9T8RJ\" and certificate leaf[field.1.2.840.113635.100.6.1.4] exists",
+        "-t"
+      ],
+      "name": "distribution_product_requirement_parses",
+      "output_truncated": false,
+      "return_code": 0,
+      "stderr": "",
+      "stdout": "anchor apple generic and certificate leaf[subject.OU] = \"355NB9T8RJ\" and certificate leaf[field.1.2.840.113635.100.6.1.4] /* exists */"
+    }
+  ],
+  "source_sha256_after_first_preflight": "13590bcfdf4cdbe0b4f14e331fb7a564e57d00d0bff34578437ebb2f754b62be",
+  "source_sha256_after_resume": "13590bcfdf4cdbe0b4f14e331fb7a564e57d00d0bff34578437ebb2f754b62be",
+  "source_sha256_before": "13590bcfdf4cdbe0b4f14e331fb7a564e57d00d0bff34578437ebb2f754b62be",
+  "started_at": "2026-12-13T18:07:22+00:00",
+  "tooling_checkout": "babe8d3a426df559c90664a9756f11003e1ba856",
+  "tooling_head": "af0144eb84be8ff160337e91ec26e6068df20746",
+  "upload_attempted": false,
+  "xcode_version": "Xcode 26.6\nBuild version 17F113",
+  "github": {
+    "run_id": 49144739919,
+    "run_url": "https://github.com/bigbadboy1010/SecureChat/actions/runs/49144739919",
+    "job_id": 151177640444,
+    "artifact_id": 16688988834,
+    "artifact_sha256": "108221ffa3ae5ce64cfdf9173eb11a46cb4e5ded21b7c27877537c5d3c40d29b",
+    "helper_and_merge_tree": "b7419282c6184bb06fb7e0eb25e3b95143fbca3d",
+    "helper_sha256": "7802e293c877b1bf6c38e4f74cf458ef9e545b2b0ff01333c292a42df9fe458e"
+  },
+  "owner_report": {
+    "source": "Owner-provided terminal output; separate from GitHub Actions execution",
+    "date": "2026-12-13",
+    "xcode_version": "Xcode 27.0 (27A266a)",
+    "app_version": "1.5.3",
+    "build_number": "20",
+    "archive_attempt": "20261213T175845Z-archive-a05b6151",
+    "archive_created": true,
+    "app_relative_path": "Products/Applications/PrivateChat.app",
+    "app_signature_check": "passed",
+    "requirement": "=anchor apple generic and certificate leaf[subject.OU] = \"355NB9T8RJ\"",
+    "verification_messages": [
+      "valid on disk",
+      "satisfies its Designated Requirement",
+      "explicit requirement satisfied"
+    ],
+    "distribution_ipa_verified": false,
+    "upload_attempted": false,
+    "testflight_availability_confirmed": false
+  }
+}
