@@ -2637,7 +2637,12 @@ final class ConversationService: ObservableObject {
         do {
             try KeychainDoubleRatchetStore().delete(peerID: peerID)
         } catch {
-            lastErrorMessage = "Ratchet-Session für den Kontakt konnte nicht sicher gelöscht werden: \(error.localizedDescription)"
+            let cleanupFailure = "Ratchet-Session für den Kontakt konnte nicht sicher gelöscht werden: \(error.localizedDescription)"
+            if let previousFailure = lastErrorMessage {
+                lastErrorMessage = previousFailure + "\n" + cleanupFailure
+            } else {
+                lastErrorMessage = cleanupFailure
+            }
         }
     }
 

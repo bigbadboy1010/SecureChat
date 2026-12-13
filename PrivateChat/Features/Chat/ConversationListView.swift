@@ -543,12 +543,14 @@ private struct ConversationRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            ZStack(alignment: .topTrailing) {
+            ZStack {
                 Circle()
                     .fill(peerTint.opacity(0.14))
                     .frame(width: 44, height: 44)
                 Image(systemName: peerIcon)
                     .foregroundStyle(peerTint)
+            }
+            .overlay(alignment: .topTrailing) {
                 if unreadCount > 0 {
                     Circle()
                         .fill(Color.red)
@@ -616,6 +618,7 @@ private struct ConversationRow: View {
                                         lastMessage.status == .failed ? "Lokaler Fehler" : "Lokal gespeichert",
                                         systemImage: lastMessage.status == .failed ? "exclamationmark.triangle" : "lock.doc"
                                     )
+                                    .labelStyle(.iconOnly)
                                 } else {
                                     Label(lastMessage.status.localizedTitle, systemImage: lastMessage.status.systemImageName)
                                         .labelStyle(.iconOnly)

@@ -42,14 +42,14 @@ final class PrivateRoomAppearanceSnapshotTests: XCTestCase {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let horizontalClass: UserInterfaceSizeClass = size.width >= 700 ? .regular : .compact
         let hosting = UIHostingController(rootView: content
+            .tint(PrivateChatDesign.brandCyan)
             .environment(\.colorScheme, scheme)
             .environment(\.horizontalSizeClass, horizontalClass)
             .environment(\.verticalSizeClass, .regular)
             .environment(\.dynamicTypeSize, .large)
             .environment(\.locale, Locale(identifier: "de_AT"))
             .environment(\.scenePhase, .active)
-            .transaction { $0.animation = nil }
-            .frame(width: size.width, height: size.height))
+            .transaction { $0.animation = nil })
         let parent = UIViewController()
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(origin: .zero, size: size)
@@ -57,6 +57,8 @@ final class PrivateRoomAppearanceSnapshotTests: XCTestCase {
         parent.view.frame = CGRect(origin: .zero, size: size)
         parent.view.backgroundColor = scheme == .dark ? .black : .white
         parent.addChild(hosting)
+        // UIKit supplies the viewport. A second fixed SwiftUI frame would
+        // exceed its safe-area proposal and clip the phone composer below it.
         hosting.view.frame = CGRect(origin: .zero, size: size)
         hosting.view.autoresizingMask = []
         parent.view.addSubview(hosting.view)

@@ -53,7 +53,7 @@ Die Langzeitidentität wird weiterhin über den bestehenden gerätegebundenen Sc
 
 ## Oberfläche und Sprachen
 
-Die Oberfläche verwendet adaptive Systemfarben, bleibt auf iPhone einspaltig und nutzt auf iPad eine passende Listen-/Detaildarstellung. Suchtreffer transportieren ihre Nachrichten-ID. Datumstrenner und Zeitangaben erleichtern das Lesen längerer Verläufe; eintreffende Nachrichten sollen einen Nutzer beim Lesen älterer Inhalte nicht an das Ende versetzen.
+Die Oberfläche verwendet adaptive semantische Farben mit Hell-/Dunkel-Palette, bleibt auf iPhone einspaltig und nutzt auf iPad eine passende Listen-/Detaildarstellung. Suchtreffer transportieren ihre Nachrichten-ID. Datumstrenner und Zeitangaben erleichtern das Lesen längerer Verläufe; eintreffende Nachrichten sollen einen Nutzer beim Lesen älterer Inhalte nicht an das Ende versetzen.
 
 Der Kontaktablauf führt vom eigenen QR-Code bzw. Scan zur vollständigen Sicherheitsnummer. Import ist keine Verifikation. Ein Gerät muss die Identität des anderen weiterhin ausdrücklich prüfen; eine leere/fehlerhafte Sicherheitsnummer lässt sich nicht bestätigen.
 
@@ -71,6 +71,10 @@ Der neue String Catalog verwendet Deutsch als Quellsprache und enthält Englisch
 | Native Oberflächenbilder | Werden aus dem neuen Testlauf als Rendering-Evidence archiviert; kein physischer Bedienungstest |
 
 Der erste vollständige native Lauf [49128432313](https://github.com/bigbadboy1010/SecureChat/actions/runs/49128432313) stoppte vor XCTest, weil Xcodes Script-Sandbox den Zugriff auf `ARTIFACTS.json` abwies. Die gelesenen Dateien und Verzeichnisse sind nun einzeln als Build-Eingaben deklariert; `ENABLE_USER_SCRIPT_SANDBOXING` bleibt aktiv. Dieser fehlgeschlagene Lauf zählt nicht als Test-Pass. Die CI kompiliert künftig App/Tests und Release vor dem Simulatorstart, verwendet eine frische temporäre Simulator-Datenbasis und begrenzt den Boot auf zehn Minuten. Die native Auswertung wird nach dem tatsächlichen korrigierten Lauf um Commit, Workflow-Link und Ergebnisse ergänzt. Die neu hinzugefügten Lebenszyklustests decken insbesondere mehr als 1.000 Receipt-Abschlüsse, exakte Wiederholungen nach Neustart, Kapazitätsgrenzen, Fehler beim Speichern, Entwurfsrennen, lokale Löschung/Wiederzustellung und Laden erst nach Authentifizierung ab.
+
+Der nachfolgende Lauf [49131353645](https://github.com/bigbadboy1010/SecureChat/actions/runs/49131353645) auf Commit `74a02f11dea37237bfb62a9ba015ca6c64b63dc4` kompilierte App/Testbundle und die iPhoneOS-Release-Konfiguration erfolgreich. XCTest führte **233 Tests mit zwei Fehlern** aus; dieser Lauf ist ebenfalls kein Gesamt-Pass. Eine Testannahme zum Wiederentsperren innerhalb des zuvor stornierten service-eigenen Sendetasks wurde korrigiert: Der stornierte Task muss abgewiesen werden, der neue authentifizierte UI-Task darf eine neue Sitzung öffnen. Der zweite Fehler deckte eine tatsächlich überschriebene Anhangs-Cleanup-Diagnose auf; beide aufeinanderfolgenden Fehler bleiben jetzt erhalten. Die ursprünglichen Schutz-Assertions wurden beibehalten.
+
+Die vier nativen Renderingtests dieses Laufs erzeugten zwölf synthetische Ansichten. Bei der visuellen Prüfung wurden die Avatarzentrierung und die platzsparende lokale Notizkennzeichnung korrigiert. Der abgeschnittene Phone-Composer ließ sich auf den doppelten festen Viewportrahmen des Testhosts eingrenzen; der SwiftUI-Zwangsrahmen ist entfernt, UIKit gibt weiterhin die geprüfte Ausgabegröße vor. Der nächste native Lauf muss die Korrekturen und die vollständige Darstellung bestätigen. Originalbilder und deren Manifest liegen im Workflow-Artefakt `securechat-xcode-logs`.
 
 ## Verbleibende Arbeit und klare Grenzen
 

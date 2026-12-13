@@ -42,4 +42,10 @@ Ein Simulator-Erfolg gilt nicht als signiertes Archiv, und ein Archiv gilt nicht
 
 ## Runner-Verfügbarkeit
 
-Der Eigentümer hat am 13.12. zusätzlich den Lenovo-Runner angeboten. Die tatsächlich geprüfte GitHub-Seite `SecureChat → Settings → Actions → Runners` zeigt für dieses Repository **keine konfigurierten self-hosted Runner**. Es wurden weder Runner registriert noch Berechtigungen verändert. Der native Durchlauf nutzt GitHub macOS; das signierte Archiv den vorhandenen Apple-Account in Xcode Cloud.
+Der Eigentümer hat am 13.12. zusätzlich seinen privaten Lenovo-Server samt registriertem GitHub-Runner angeboten. Die GitHub-Seiten `SecureChat → Settings → Actions → Runners` und die entsprechende Seite des privaten Relay-Repositories zeigen jeweils keine zugeordneten Runner. Nach dem Hinweis des Eigentümers wurde die tatsächliche Zuordnung in anderen Repositories gefunden: **`lenovo-adaptive-linux-security`** und **`lenovo-glidertrackernew`** waren beide **Idle/online**. Beide sind Linux-X64-Runner und an ihr jeweiliges Repository gebunden. Ihre Registrierung ist damit bestätigt; daraus folgt keine automatische Zuordnung zu SecureChat oder eine belegte Server-Administrationsverbindung.
+
+Der direkte SSH-Verbindungsversuch aus der aktuellen Arbeitsumgebung scheiterte mit `Network is unreachable` vor der Serverauthentifizierung. Es wurden weder Runner registriert noch Berechtigungen oder Server verändert. Der native Durchlauf nutzt GitHub macOS; das signierte Archiv den vorhandenen Apple-Account in Xcode Cloud.
+
+## Voraussetzung für Nachrichten zwischen zwei Geräten
+
+Der live beobachtete Relay-Stand ist **0.2.2+4ad9d06**. Der neue Client benötigt den vorbereiteten **0.3-Vertrag** für Kontaktfreigabe, Prekeys und Protokoll 4. Ein kompatibler Serverrollout und der tatsächliche Zwei-Geräte-Austausch sind noch nicht belegt. Der vorbereitete neue Server würde alte Build-18-Geräte wegen der erforderlichen Empfängerfreigaben beim Senden/Abrufen blockieren; ein unkoordinierter Austausch des gemeinsamen Hosts ist deshalb kein geeigneter Testweg. Details und aktuelle Grenzen: [Relay-Kompatibilität](RELAY-1.5.3-COMPATIBILITY.md).

@@ -1,37 +1,11 @@
-# SecureChat Server Code — Location Notice
+# PrivateRoom client and relay source locations
 
-The SecureChat **relay-server** code is no longer in this public
-repository.
+The iOS client remains in this public repository under its existing [license](../LICENSE). The technical repository and target names still contain SecureChat and PrivateChat; the product is PrivateRoom.
 
-- **Client (iOS app)**: still here, AGPL-3.0, public
-- **Relay server**: now in a **private** repository
-  (`bigbadboy1010/securechat-server-private`)
+The relay source, deployment configuration and operator runbooks are maintained separately in the private repository `bigbadboy1010/securechat-server-private`. Access to that repository does not establish access to a deployment host or permission to expose operational files. Production credentials, device-admission lists, packet state, private logs and recovery material do not belong in this public client repository.
 
-## Why?
+Repository visibility is not a cryptographic security boundary. PrivateRoom's authentication depends on verified identity keys, signed requests and the implemented authorization checks. Keeping relay source private does not by itself prevent impersonation or make message encryption secure. The previous comparisons with other projects' repository visibility have been removed.
 
-The relay implements routing, peer-authentication, and
-rate-limiting logic. Keeping that code public would allow
-anyone to spin up a clone-relay and impersonate the SecureChat
-network — putting users at risk.
+Each repository's own license governs its source. This location notice adds no new restriction to the public client license and makes no licensing claim about an independently implemented relay. Compatibility and supported product configurations are separate questions.
 
-This is consistent with how Signal, Matrix, and Wire handle
-their infrastructure code: client open-source, server private.
-
-## Where the code lives now
-
-The relay code, Docker setup, and deploy scripts are in the
-Operator's private infrastructure repository. Access is
-restricted to authorized operators.
-
-## What if I want to run my own relay?
-
-That is **not** a supported use-case under this license. If you
-want to build a fork, the protocol specification is documented
-in `docs/protocol.md` and you can implement a compatible server
-from scratch — that work would be your own, not derived from
-this repository.
-
-## Questions?
-
-Open an issue in this repo (the public client) for client-side
-questions. Relay-server questions are not answered publicly.
+For the current client requirements, read [Relay compatibility for 1.5.3](RELAY-1.5.3-COMPATIBILITY.md). Historical endpoint documents remain linked for context and are explicitly dated. Operator deployment and recovery steps stay in the private infrastructure repository.

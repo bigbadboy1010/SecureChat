@@ -1,166 +1,111 @@
-# SecureChat iOS – Xcode / TestFlight Runbook
+# PrivateRoom 1.5.3 (20): iOS- und TestFlight-Runbook
 
-Current candidate:
+Stand: 13. Dezember 2026. Aktuelle Arbeitsanleitung für den beauftragten Uploadversuch und die anschließende Prüfung. Ein vorbereiteter Workflow oder grüner Simulatorlauf belegt noch keinen installierbaren TestFlight-Build. Den jeweiligen tatsächlichen Stand im [Release-Protokoll](RELEASE-1.5.3-TESTFLIGHT.md) festhalten.
 
-- Marketing version: **1.4.2**
-- Build: **13**
-- Project: `PrivateChat.xcodeproj`
-- Scheme / target: `PrivateChat`
-- Bundle ID: `org.francois.PrivateChat`
-- Minimum iOS: 16
-- Production relay: `https://securechat.team`
+## 1. Kandidat und technische Freigabe
 
-This runbook intentionally uses **Xcode Organizer** for distribution.
-No command-line uploader is required.
+| Eigenschaft | Sollwert |
+|---|---|
+| Repository | `bigbadboy1010/SecureChat` |
+| Branch | `fix/privateroom-review-20261213` |
+| Marketing-Version / Build | **1.5.3 / 20** |
+| Projekt | `PrivateChat.xcodeproj` |
+| Scheme / App-Target | `PrivateChat` |
+| Bundle ID | `org.francois.PrivateChat` |
+| Apple-App-ID | `6779635165` |
 
-## 1. Update the MacBook checkout
+Alle Befehle im Repository-Stamm ausführen. Für lokale Xcode-Prüfungen ist ein Mac erforderlich:
 
 ```bash
-cd ~/Desktop/Xcode/SecureChat
 git fetch origin
-git switch fix/testflight-prod-gate-20260919
-git pull --ff-only origin fix/testflight-prod-gate-20260919
-```
-
-After the reviewed branch is merged, use `main` for the final archive.
-Never archive an uncommitted or locally divergent checkout.
-
-Confirm that the expected release is present:
-
-```bash
-grep -m1 'MARKETING_VERSION' PrivateChat.xcodeproj/project.pbxproj
-grep -m1 'CURRENT_PROJECT_VERSION' PrivateChat.xcodeproj/project.pbxproj
-```
-
-Expected app values are `1.4.2` and `13`.
-
-## 2. Run local preflight
-
-```bash
-cd ~/Desktop/Xcode/SecureChat
+git switch fix/privateroom-review-20261213
+git pull --ff-only origin fix/privateroom-review-20261213
+git status --short
+git rev-parse HEAD
 ./scripts/preflight-testflight.sh
+python3 scripts/crypto-artifacts.py verify
+python3 scripts/check-security-release-gate.py --staging-upload-only
 ```
 
-The preflight validates the project, scheme, plist/privacy manifest,
-exact bundle identifier, team, build number and active-code references to
-obsolete relay endpoints. It does not upload anything. The legacy endpoint
-values retained exclusively for automatic configuration migration are
-intentionally permitted.
+Vor dem Archivieren müssen Arbeitsverzeichnis und Commit eindeutig sein. Der Preflight prüft Projekt, Scheme, Bundle, vorhandenes Signing-Team, Plists und Build-Einstellungen; den ausgegebenen Versionswert zusätzlich mit **1.5.3 (20)** vergleichen. Der Upload-only-Check bestätigt ausschließlich die buildgebundene Eigentümerautorisierung und die unveränderte Deklaration nicht ausgenommener Verschlüsselung. Er öffnet keinen allgemeinen Distributions-Gate.
 
-## 3. Build and test before Archive
+Den [Workflow `ios-ci`](../.github/workflows/e2e.yml) für den aktuellen Kandidaten vollständig abwarten. Er muss den Neubau der gepinnten Kryptobibliotheken, die App-/Test-Kompilierung, die Release-Kompilierung und die nativen XCTest-Prüfungen erfolgreich abschließen. Ein bloßer Compile-Erfolg, abgebrochener Simulatorstart oder älterer grüner Lauf genügt nicht. Bei einer Änderung nach dem geprüften Commit den Bezug zum neuen Quellstand erneut herstellen.
 
-Open the project:
+Die Gerätebibliothek und beide Simulatorarchitekturen sind durch das Schema-2-Manifest `Crypto/PrivateRoomOlm/ARTIFACTS.json` an die gepinnten Rust-/Cargo-Quellen gebunden. Xcodes Buildphase verifiziert diese Bindung nochmals. Fehlende oder abweichende Artefakte aus den aktuellen Quellen neu bauen; nicht durch Abschalten der Verifikation, Script-Sandbox oder durch Neuschreiben eines Manifests über ungeprüfte Bibliotheken umgehen. Vorgehen und Inventar: [SBOM und Build-Anleitung](SBOM.md).
 
-```bash
-open ~/Desktop/Xcode/SecureChat/PrivateChat.xcodeproj
-```
+CI-Belege sichern: Commit, Workflow-Link, XCTest-Ergebnis, Release-Log, Quell-/Artefaktmanifest und native Rendering-Anhänge. Die Rendering-Tests zeigen synthetische SwiftUI-Ansichten in Hell/Dunkel und iPhone-/iPad-Viewportgrößen. Sie ersetzen keinen physischen iPad-, VoiceOver- oder Bedienungstest.
 
-In Xcode:
+## 2. Vorbereiteten manuellen Cloud-Workflow ausführen
 
-1. Select scheme **PrivateChat**.
-2. Select a physical iPhone and run the app once.
-3. **Product → Test**.
-4. Confirm that SecureChat opens on `Chats` and shows exactly three tabs:
-   `Chats`, `Kontakte`, `Einstellungen`.
-5. Confirm that the chat list has no operational dashboard or relay-result
-   rows and that the composer shows only the message field and send action.
-6. Verify under `Einstellungen → Diagnose & Sicherheitsstatus` that the app
-   shows the canonical relay
-   `https://securechat.team`.
-7. Use a fresh/re-paired contact and compare the same **SC2 Safety
-   Number** on both devices.
-8. Verify SEND → receive → ACK in both directions.
+Im bestehenden Xcode-Cloud-Produkt `PrivateChat` ist **PrivateRoom — Manual TestFlight Review** gespeichert. Der direkte Link steht im [Release-Protokoll](RELEASE-1.5.3-TESTFLIGHT.md). Den vorhandenen Simulator-QA-Workflow unverändert lassen.
 
-The active TestFlight message path is protocolVersion 2
-(X25519/HKDF/AES-GCM + Ed25519 signed envelope). The experimental
-Double Ratchet code remains disabled for Release/TestFlight pending
-dedicated cryptographic review.
+Vor **Start Build** kontrollieren:
 
-## 4. Create the archive
+1. Die native CI des vorgesehenen Quellstands ist vollständig erfolgreich.
+2. Repository ist `SecureChat`; der manuelle Start verwendet exakt `fix/privateroom-review-20261213` und dessen geprüften Commit.
+3. Projekt/Scheme sind `PrivateChat.xcodeproj` / `PrivateChat`; Aktion ist **Archive – iOS**, Distribution Preparation **App Store Connect**.
+4. Clean Build ist aktiviert. Die vorbereitete Einstellung folgt **Latest Release**; am 13.12. wurden Xcode 27.2 und macOS 27.2.1 angezeigt. Die tatsächlich verwendeten Versionen im Lauf protokollieren.
+5. Unter den Produkteinstellungen steht **Next Build Number 20**. Diese Nummer gilt produktweit; ein zwischenzeitlicher Lauf eines anderen Workflows kann sie verbrauchen. Bei Abweichung Versions-, Manifest- und Uploadautorisierungsprüfung für die konkret vorgesehene Buildnummer aktualisieren, statt ein anderes Artefakt als Build 20 auszugeben.
+6. Es sind keine automatischen Testergruppen-Postaktionen konfiguriert. Bestehende Tester- oder Compliance-Einstellungen nicht als Nebenwirkung verändern.
 
-In Xcode:
+Den manuellen Lauf starten und dessen Commit, Buildnummer und Ergebnis aufzeichnen. Xcode Cloud verwendet die vorhandene App-/Team-Zuordnung für die Signierung. Erfolgreiches Signing ist erst durch das konkrete Archive-Ergebnis belegt. Bei einem Signing-Fehler die Ursache beheben; Bundle ID, Team oder Entitlements nicht zur Umgehung wechseln.
 
-1. Select **Any iOS Device (arm64)** / generic iOS device.
-2. **Product → Clean Build Folder**.
-3. **Product → Archive**.
-4. Wait for Organizer to open.
-5. Select the newest SecureChat / PrivateChat archive.
-6. Confirm version **1.4.2 (14)** and bundle
-   `org.francois.PrivateChat`.
+## 3. Archiv, Upload, Verarbeitung und Testerverfügbarkeit getrennt prüfen
 
-If Archive fails, do not change bundle IDs or signing identities to
-work around it. Fix the signing/project error first.
+| Zustand | Erforderlicher Beleg |
+|---|---|
+| Technisch geprüft | Vollständiger nativer CI-Erfolg für den vorgesehenen Quellstand einschließlich XCTest und Release-Kompilierung |
+| Archiviert | Erfolgreiches signiertes iOS-Archive mit korrektem Bundle, Version und Buildnummer |
+| Hochgeladen | Konkreter erfolgreicher Übertragungsschritt zu App Store Connect; Fehler und Apple-Codes vollständig protokollieren |
+| Verarbeitet | Der konkrete Build erscheint nach Apples Verarbeitung ohne blockierenden Verarbeitungsfehler in TestFlight |
+| Für Tester verfügbar | Apples Voraussetzungen und der Distributions-Gate sind erfüllt; der vorgesehene Tester sieht und installiert genau diesen Build |
 
-## 5. Upload through Organizer
+Bei einem Fehler bleibt nur der zuletzt belegte Zustand erreicht. Ein erfolgreiches Archive garantiert keine erfolgreiche Übertragung; ein verarbeiteter Build ist nicht automatisch einer Testgruppe verfügbar. Einen weiteren Lauf erst nach Behebung der konkreten Ursache starten und eine gegebenenfalls bereits verbrauchte Buildnummer berücksichtigen.
 
-In Organizer:
+`Config/SecurityReleaseGate.json` enthält die ausdrückliche Autorisierung für den Uploadversuch von **1.5.3 (20)**. Der allgemeine Distributions-Gate und die darin genannten unabhängigen Sicherheits-/Interoperabilitätsnachweise bleiben davon getrennt. Keine Prüffelder ohne den zugehörigen Nachweis auf erfolgreich setzen. Auch nach erfolgreicher Apple-Verarbeitung keine zusätzliche Gruppenfreigabe aus einem technischen Build-Ergebnis ableiten.
 
-1. **Distribute App**
-2. **App Store Connect**
-3. **Upload**
-4. Keep **Automatically manage signing** enabled unless there is a
-   known provisioning reason not to.
-5. Review validation warnings.
-6. Upload.
+## 4. Verschlüsselungsdeklaration
 
-After App Store Connect finishes processing, add Build 14 only to the
-small internal TestFlight group first.
+Der am 13.12.2026 beobachtete Apple-Stand: Das ANSSI-Dokument ist seit dem 20.10.2026 eingereicht, steht auf **In Review**, und es ist kein genehmigter Key Value sichtbar. Der bislang testbare Build ist **1.5.1 (18)**; daraus folgt keine Freigabe des neuen Kandidaten.
 
-## 6. Mandatory Build 14 device checks
+`ITSAppUsesNonExemptEncryption` bleibt **true**. Keinen erfundenen oder ungeprüften `ITSEncryptionExportComplianceCode` eintragen und nicht auf die frühere OS-only-Erklärung zurückstellen. Einen neuen Apple-Fehler als Ergebnis dieses konkreten Versuchs dokumentieren; ein historischer Fehler ist kein aktueller Uploadnachweis. Private Nachweise, Referenznummern und Zugangsdaten gehören nicht in dieses öffentliche Repository.
 
-Use two physical iPhones, preferably on different networks.
+## 5. Voraussetzungen für Remote-Gerätetests
 
-- Fresh install and existing-install upgrade.
-- Face ID / Touch ID unlock.
-- Launch destination is `Chats`; tabs are `Chats`, `Kontakte`,
-  `Einstellungen`.
-- Local chat creation, message send, encrypted persistence after relaunch
-  and draft restoration.
-- Pairing by QR under `Kontakte`.
-- Same SC2 Safety Number displayed on both devices.
-- No direct verification without the Safety Number flow.
-- Send/receive in both directions.
-- Send a photo and a short video from the library in both directions;
-  open each received attachment.
-- Send a PDF and a text document from Files in both directions; open each
-  received attachment and verify it remains available after relaunch.
-- Capture and send a photo and a short video from a physical device camera.
-- Confirm a larger attachment does not trigger HTTP 429 while its paced chunk
-  transfer is running.
-- Retry one deliberately interrupted attachment and confirm the recipient queue
-  does not grow by a second complete set of chunks.
-- Verify chat text remains clearly readable in light and dark appearance.
-- App kill/relaunch between messages.
-- Offline → reconnect → inbox delivery.
-- Duplicate/retry behavior.
-- Block → unblock → re-pair.
-- Delete contact → re-pair.
-- Relay peer enrollment works after fresh install.
-- Diagnostics remain reachable under
-  `Einstellungen → Diagnose & Sicherheitsstatus`.
-- Xcode/device logs contain no calls to `chatsecure.ddns.net`,
-  `192.168.*:8080` or other legacy relay addresses.
+Lokale UI-/Persistenzprüfungen sind separat möglich. Für echte Nachrichtenübertragung müssen vor Testbeginn alle folgenden Voraussetzungen belegt sein:
 
-### Recovering a full recipient queue
+- **Kompatibler Relay-Stand 0.3 oder neuer** mit dem für den Kandidaten vorgesehenen Olm-/Prekey- und Empfängerzustimmungs-Vertrag. Eine Versionsnummer oder ein grüner Healthcheck allein belegt diese Funktionen nicht.
+- Beide physischen Geräte verwenden den aktuellen kompatiblen Kandidaten. Neue Netzwerkpakete verwenden den Olm-Pfad; es gibt keinen stillen Rückfall auf die statische ältere Verschlüsselung. Ältere lokale Historie darf weiterhin lesbar bleiben.
+- Beide Geräte besitzen die notwendige Betreiberfreigabe und gegenseitige Empfängerzustimmung. Kontaktimport, lokale Identitätsprüfung und Relay-Zulassung sind unterschiedliche Schritte.
+- Aktuelle Kontaktcodes beidseitig importieren. Die **SC3-Sicherheitsnummer** persönlich oder über einen bereits vertrauten zweiten Kanal vergleichen: **16 tatsächliche Fingerprint-Gruppen** auf jedem Gerät bestätigen sowie den Kanalvergleich bestätigen. `SC3` ist die Formatkennung, keine zusätzliche Fingerprint-Gruppe.
+- Bei abweichender Nummer, Identitätswechsel oder fehlendem Zugriff den konkreten Fehler klären. Keine automatische Neuverifikation, kein stilles Identitätsreset und kein schwächerer Netzwerkpfad als Workaround.
 
-`Recipient relay queue limit exceeded` means the target peer has reached the
-relay's stored-packet cap; it is not a camera or attachment-picker failure.
-First leave SecureChat open on the receiving device and run
-`Einstellungen → Diagnose & Sicherheitsstatus → Inbox synchronisieren` until
-the relay packet count falls. ACKs and delivery receipts are paced so this
-cleanup stays below the production request-rate limit.
+Am 13.12. lieferte der öffentliche Healthcheck **0.2.2+4ad9d06**. Die öffentliche Policy wies keine Olm-/Prekey-/Consent-Capabilities aus. Damit ist der erforderliche Remote-Teststand derzeit nicht belegt; aus fehlenden Policy-Feldern allein lässt sich keine vollständige Funktionsliste ableiten. Vor Remote-Abnahme den tatsächlich ausgerollten kompatiblen Stand nachweisen. Nur öffentliche Status-/Versionsinformationen ins Testprotokoll übernehmen; keine fremden Nachrichten, Teilnehmer- oder Verkehrsdaten erheben.
 
-For a test identity whose pending encrypted packets may be discarded, an
-operator can instead call `POST /v1/admin/relay/messages/purge` with that
-recipient's 64-character peer ID and `RELAY_ADMIN_TOKEN`. This is destructive:
-all undelivered relay packets for that recipient are removed. Never place the
-admin token in the app.
+## 6. Konkrete Gerätesmokes für diesen Kandidaten
 
-## 7. Before external testers
+Frische Installation auf einer entbehrlichen Testidentität und Upgrade einer bestehenden Testinstallation getrennt prüfen. Neuinstallation nicht als Ersatz für den Migrationstest verwenden. Remote-Fälle benötigen die Voraussetzungen aus Abschnitt 5; mindestens zwei physische Geräte und unterschiedliche Netzwerke vorsehen.
 
-Complete the remaining items in `RELEASE_CHECKLIST.md`, including
-App Store privacy answers, export compliance and the external security
-review requirement for stronger security claims.
+| Prüfung | Erwartetes Ergebnis |
+|---|---|
+| Start, Upgrade und Sperren | Vor erfolgreicher Geräteauthentifizierung keine Historie, Kontakte oder Entwürfe sichtbar. Nach Inaktivität/Rückkehr bleibt die bestehende Sperrpflicht erhalten. Vorhandene lokale Historie lässt sich nach dem Entsperren lesen. |
+| Entwurf unmittelbar vor Sperre | Text eingeben und innerhalb des Debounce-Fensters die App inaktiv machen. Nach Rückkehr und Entsperren ist die letzte Eingabe erhalten. Wiederholen mit Navigation zurück zur Liste und erneutem Öffnen. |
+| Entwurf nach Senden/Löschen | Nachricht senden bzw. den betroffenen Verlauf lokal löschen, anschließend navigieren, sperren und neu öffnen. Der alte Entwurf erscheint nicht erneut. |
+| Senden und Navigation | Text und einen größeren unterstützten Anhang senden, sofort die Ansicht wechseln und zurückkehren. Die dauerhafte lokale Annahme wird angezeigt; Navigation erzeugt kein dauerhaft hängendes „Senden“. Der Composer ist nach lokaler Annahme wieder nutzbar. |
+| Offline, Sperre und Wiederanlauf | Vorübergehend die Verbindung unterbrechen, senden, sperren und später entsperrt verbinden. Ausstehende Inhalte bleiben nachvollziehbar und werden wieder aufgenommen. Keine garantierte Hintergrundzustellung erwarten. |
+| Wiederholung und Bestätigung | Eine Übertragung unterbrechen und erneut zustellen lassen. Keine zweite sichtbare Nachricht oder doppelte vollständige Anhangskopie; Empfangsbestätigungen führen zum passenden Status. Längere wechselseitige Serien dürfen nicht wegen dauerhaft angesammelter alter Receipt-Pakete blockieren. |
+| Lokale Löschung bei Wiederzustellung | Bereits empfangenen Testinhalt lokal löschen und einen regulären Retry/Wiederanlauf zulassen. Der gelöschte Inhalt kehrt nicht zurück. Kopien auf dem anderen Gerät bleiben davon unberührt. Deterministische Speicherfehler-/Replayfälle zusätzlich über die Regressionstests belegen. |
+| Kontakte und Vertrauen | QR anzeigen, gegenseitig scannen/importieren, geführten SC3-Vergleich abschließen. Import allein erlaubt keine Verifikation. Blockieren stoppt den Kontakt; ausdrückliches Löschen und späteres Neuimportieren erfordern den vorgesehenen erneuten Vertrauensablauf. |
+| Globale Suche | Einen älteren Text- oder Dateinamentreffer öffnen. Der richtige Chat öffnet an der konkreten Nachricht mit Hervorhebung, statt nur am neuesten Ende. |
+| Verlauf und Gelesenstatus | Beim Lesen älterer Inhalte neue Nachrichten empfangen. Die Position bleibt erhalten; der Weg zu neuen Nachrichten ist sichtbar. Nicht sichtbare eingehende Nachrichten werden nicht allein durch Öffnen des Chats gelesen. Beim tatsächlichen Anzeigen aktualisiert sich der lokale Status. Tagesgrenzen und ältere Datumsangaben sind erkennbar. |
+| Anhänge | Foto, kurzes Video, PDF und Textdatei in beide Richtungen senden; Medien aus Bibliothek und Kamera testen. Empfangene Dateien öffnen und nach Neustart erneut öffnen. Unzulässige Größen oder eine zu große Gesamtnutzlast erzeugen einen verständlichen Fehler. |
+| Manuelle Bereinigung | Unter **Privatsphäre → Manuelle Bereinigung** eine Frist wählen. Die Frist allein löscht nichts. Erst die bestätigte Aktion entfernt passende lokale Testnachrichten; jüngere Inhalte bleiben erhalten. |
+| iPhone und iPad | Auf iPhone sowie einem physischen iPad in breiter und schmaler Fenstergröße Liste, Chat und Kontaktprüfung bedienen. Kein abgeschnittener Composer oder verdeckter Bestätigungsbutton; passende Listen-/Detailnavigation. |
+| Darstellung und Accessibility | System, Hell und Dunkel sowie große Dynamic-Type-Stufen prüfen. Mit VoiceOver Navigation, Suchtreffer, Nachrichtenstatus, QR-Aktionen und Fingerprint-Gruppen bedienen; Kontrast, Reihenfolge und verständliche Labels prüfen. |
+| Sprachen | Deutsch, Englisch und Französisch für die übersetzten Kernabläufe prüfen. Platzbedarf und abgeschnittene Texte dokumentieren. Dynamische Diagnose-/Fehlermeldungen sind noch nicht vollständig lokalisiert. |
 
-Do not describe Build 14 as externally audited, Signal-protocol
-compatible, or as using a reviewed production Double Ratchet.
+## 7. Abnahmeprotokoll und Historie
+
+Zu jedem Fall Commit, App-Version/Build, Geräte-/OS-Version, verwendeten Relay-Stand, Schritte, Erwartung und tatsächliches Ergebnis festhalten. Screenshots ausschließlich mit synthetischen Testinhalten erstellen. Fehlschläge und nicht ausführbare Voraussetzungen ausdrücklich benennen; unabhängige Sicherheitsprüfung und physische Interoperabilität nur mit tatsächlichem Beleg als abgeschlossen markieren.
+
+Aktuelle Implementierungs- und Testdetails: [Remediation-Bericht](REMEDIATION-2026-12-13.md). Historische Entscheidungen und ältere Uploadversuche bleiben in [Release 1.5.2](RELEASE-1.5.2-SECURITY.md), [Forward-Secrecy-Arbeit vom 18.10.](FORWARD-SECRECY-2026-10-18.md) und [Export-Compliance vom 18.10.](EXPORT-COMPLIANCE-2026-10-18.md) nachvollziehbar. Deren damalige Versionen, Bibliotheksstände und Freigabeaussagen sind keine aktuelle Ausführungsanleitung.

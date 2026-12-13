@@ -435,9 +435,15 @@ final class UserSessionPrivacyTests: XCTestCase {
     func testAttachmentSendStopsAfterFirstChunkWhenSessionChanges() async throws {
         let fixture = try Fixture()
         let conversationID = try XCTUnwrap(fixture.service.createConversation(title: "Bob", peerID: fixture.bob.id))
+        let originalSessionID = try XCTUnwrap(fixture.service.currentUserSessionID)
         fixture.transport.onSend = {
             fixture.service.endUserSession()
-            XCTAssertTrue(fixture.service.beginUserSession())
+            XCTAssertTrue(Task.isCancelled, "Lock must cancel the service-owned delivery task")
+            XCTAssertFalse(fixture.service.beginUserSession(), "Cancelled delivery work must not reopen a user session")
+            let unlock = Task { @MainActor in fixture.service.beginUserSession() }
+            let didUnlock = await unlock.value
+            XCTAssertTrue(didUnlock, "A separate authenticated UI task can open the next session")
+            XCTAssertNotEqual(fixture.service.currentUserSessionID, originalSessionID)
         }
         let accepted = await fixture.service.sendAttachment(
             conversationID: conversationID, body: "test caption", data: Data(repeating: 7, count: 150_000),
@@ -588,7 +594,8 @@ final class UserSessionPrivacyTests: XCTestCase {
             XCTAssertEqual(fixture.attachments.deletionAttempts, [attachment.id])
             XCTAssertEqual(try fixture.messages.loadSnapshot().pendingAttachmentDeletions, [attachment.id])
             XCTAssertNotNil(fixture.attachments.data[attachment.id])
-            XCTAssertTrue(fixture.service.lastErrorMessage?.contains("Anhangsdatei") == true)
+            XCTAssertTrue(fixture.service.lastErrorMessage?.contains("Anhangsdatei") == true,
+                          "\(deletion): \(fixture.service.lastErrorMessage ?? "Missing cleanup error")")
         }
     }
 
@@ -1084,7 +1091,7 @@ private final class SessionTransport: TransportCoordinating {
     var statsCount = 0
     var enrollmentCount = 0
     var onFetch: (() -> Void)?
-    var onSend: (() -> Void)?
+    var onSend: (() async -> Void)?
     var onEnroll: (() -> Void)?
     var onDelete: ((UUID) -> Void)?
     var sendFailure: Error?
@@ -1112,7 +1119,9 @@ private final class SessionTransport: TransportCoordinating {
         return RelayFetchResponse(packets: page, nextCursor: available.count > page.count ? page.last?.id.uuidString.lowercased() : nil)
     }
     func send(_ packet: OutboundTransportPacket, mode: TransportMode, relayConfiguration: RelayConfiguration) async throws {
-        sentPackets.append(packet); await Task.yield(); onSend?()
+        sentPackets.append(packet)
+        await Task.yield()
+        await onSend?()
         if let sendFailure { throw sendFailure }
     }
     func fetchRelayInbox(recipientID: String, relayConfiguration: RelayConfiguration) async throws -> [OutboundTransportPacket] {
