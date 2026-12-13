@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "result": "passed",
+  "started_at": "2026-12-13T17:53:05+00:00",
+  "completed_at": "2026-12-13T17:53:31+00:00",
+  "tooling_head": "2071c99e65e9ec425a39e20e7c267197f9bd9b9f",
+  "tooling_checkout": "9679da8ad3b904a8b63ebc5a8650426f1228460b",
+  "app_source_commit": "1faa2632aff9d2413321f87265c2a5a5bd47fca6",
+  "xcode_version": "Xcode 26.6\nBuild version 17F113",
+  "source_sha256_before": "13590bcfdf4cdbe0b4f14e331fb7a564e57d00d0bff34578437ebb2f754b62be",
+  "source_sha256_after_first_preflight": "13590bcfdf4cdbe0b4f14e331fb7a564e57d00d0bff34578437ebb2f754b62be",
+  "source_sha256_after_resume": "13590bcfdf4cdbe0b4f14e331fb7a564e57d00d0bff34578437ebb2f754b62be",
+  "initial_state_preserved": true,
+  "saved_source_state_preserved": true,
+  "archive_created": false,
+  "ipa_created": false,
+  "upload_attempted": false,
+  "observations": [
+    {
+      "git_status": "",
+      "ignored_files": [],
+      "stage": "pristine_pinned_source",
+      "workspace_entries": []
+    },
+    {
+      "git_status": "!! PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/\n",
+      "ignored_files": [],
+      "stage": "reported_empty_directory_reproduction",
+      "workspace_entries": [
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata",
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/swiftpm",
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/configuration"
+      ]
+    },
+    {
+      "git_status": "",
+      "ignored_files": [],
+      "stage": "after_empty_directory_recovery",
+      "workspace_entries": []
+    },
+    {
+      "git_status": "!! PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/\n",
+      "ignored_files": [],
+      "stage": "after_first_native_preflight_before_normalization",
+      "workspace_entries": [
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata",
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/swiftpm",
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/configuration"
+      ]
+    },
+    {
+      "git_status": "!! PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/\n",
+      "ignored_files": [],
+      "stage": "after_resumed_native_preflight_before_normalization",
+      "workspace_entries": [
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata",
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/swiftpm",
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/configuration"
+      ]
+    },
+    {
+      "git_status": "",
+      "ignored_files": [],
+      "stage": "after_resumed_native_preflight",
+      "workspace_entries": []
+    }
+  ],
+  "error": null,
+  "workflow_run_url": "https://github.com/bigbadboy1010/SecureChat/actions/runs/49143227241",
+  "workflow_job_id": 151172757151,
+  "artifact_id": 16688611818,
+  "artifact_zip_sha256": "40a6388b6b973abd53e1da6bad09e2b725e5704fd89bb450c24a082b668992f9"
+}
