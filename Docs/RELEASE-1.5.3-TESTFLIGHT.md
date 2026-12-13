@@ -23,6 +23,8 @@ Quellen: [TestFlight](https://appstoreconnect.apple.com/apps/6779635165/testflig
 
 Die Quelländerungen, neuen Regressionen und Grenzen stehen im [Remediation-Bericht](REMEDIATION-2026-12-13.md). Die Kryptobibliotheken für Gerät und beide Simulatorarchitekturen sind aus den gepinnten Quellen gebaut und mit einem Schema-2-Manifest an genau diese Quellen gebunden. Der Build prüft diese Bindung auch lokal vor dem Kompilieren.
 
+Der native [Run 49133738902](https://github.com/bigbadboy1010/SecureChat/actions/runs/49133738902) ist für den Quellstand **`1faa2632aff9d2413321f87265c2a5a5bd47fca6`** abgeschlossen: **233 Tests, 0 Fehler**, erfolgreiche Debug-/Testbundle- und iPhoneOS-Release-Kompilierung. Zwölf neue native Renderings wurden geprüft; die zuvor gefundenen Avatar-/Listenmängel und der abgeschnittene Composer sind korrigiert. Diese Belege betreffen den App-Quellstand, noch kein lokal signiertes oder bei Apple verarbeitetes Archiv.
+
 Der neue Workflow **PrivateRoom — Manual TestFlight Review** wurde im bestehenden Produkt gespeichert:
 
 - Repository: `bigbadboy1010/SecureChat`; exakter manueller Branch `fix/privateroom-review-20261213`.
@@ -34,6 +36,12 @@ Der neue Workflow **PrivateRoom — Manual TestFlight Review** wurde im bestehen
 
 [Vorbereiteter Cloud-Workflow](https://appstoreconnect.apple.com/teams/c0f24b9e-ebab-4ce8-b18c-8f089b9c1b8c/xcode-cloud/products/d6214269-52b9-4f25-9865-ec668c5efed4/workflows/e6004f88-9adf-44e9-ba6d-1a056ecde75b).
 
+### Tatsächliche Cloud-Blockade
+
+Die anschließende Live-Prüfung der [Cloud-Buildübersicht](https://appstoreconnect.apple.com/teams/c0f24b9e-ebab-4ce8-b18c-8f089b9c1b8c/xcode-cloud/products/d6214269-52b9-4f25-9865-ec668c5efed4/groups) am 13.12. zeigte **Usage Limit Reached**. Laut Apple ist das Monatskontingent ausgeschöpft und wird am **11. Januar 2027** zurückgesetzt. Es wurde kein kostenpflichtiges Upgrade vorgenommen und noch kein neuer Cloud-Build gestartet. Die Produktnummer 20 blieb bei dieser Prüfung verfügbar. Diese Kontingentsperre ist von Apples noch offener Verschlüsselungsprüfung getrennt.
+
+Als alternativer Lieferweg ist ein vollständiger lokaler Mac-Helper implementiert, der an den geprüften Commit gebunden ist. Dabei bleiben Projektidentität, Buildnummer, Verschlüsselungsdeklaration und Prüfnachweise erhalten; ein neues Cloud-Abonnement ist dafür nicht erforderlich. **75/75 portable Python-Tests** bestehen, einschließlich 71 neuer Liefer-/Resume-Prüfungen und vier bestehender Kryptomanifest-Tests. Der echte lokale Archiv-/Signing-/Uploadlauf wurde noch nicht ausgeführt. Der konkrete lokale Ablauf steht im [TestFlight-Runbook](IOS-TESTFLIGHT-RUNBOOK.md).
+
 Ein Simulator-Erfolg gilt nicht als signiertes Archiv, und ein Archiv gilt nicht als von Apple akzeptierter Upload. Die neue TestFlight-Anforderung wird erst als erledigt bezeichnet, wenn Apple den konkreten Build tatsächlich verarbeitet hat und er für die beabsichtigten Tester verfügbar ist.
 
 ## Unveränderte korrekte Deklaration
@@ -44,7 +52,7 @@ Ein Simulator-Erfolg gilt nicht als signiertes Archiv, und ein Archiv gilt nicht
 
 Der Eigentümer hat am 13.12. zusätzlich seinen privaten Lenovo-Server samt registriertem GitHub-Runner angeboten. Die GitHub-Seiten `SecureChat → Settings → Actions → Runners` und die entsprechende Seite des privaten Relay-Repositories zeigen jeweils keine zugeordneten Runner. Nach dem Hinweis des Eigentümers wurde die tatsächliche Zuordnung in anderen Repositories gefunden: **`lenovo-adaptive-linux-security`** und **`lenovo-glidertrackernew`** waren beide **Idle/online**. Beide sind Linux-X64-Runner und an ihr jeweiliges Repository gebunden. Ihre Registrierung ist damit bestätigt; daraus folgt keine automatische Zuordnung zu SecureChat oder eine belegte Server-Administrationsverbindung.
 
-Der direkte SSH-Verbindungsversuch aus der aktuellen Arbeitsumgebung scheiterte mit `Network is unreachable` vor der Serverauthentifizierung. Es wurden weder Runner registriert noch Berechtigungen oder Server verändert. Der native Durchlauf nutzt GitHub macOS; das signierte Archiv den vorhandenen Apple-Account in Xcode Cloud.
+Der direkte SSH-Verbindungsversuch aus der aktuellen Arbeitsumgebung scheiterte mit `Network is unreachable` vor der Serverauthentifizierung. Es wurden weder Runner registriert noch Berechtigungen oder Server verändert. Der erfolgreiche native Durchlauf nutzte GitHub macOS. Der signierte Cloud-Archivweg ist durch das Kontingent blockiert; der lokale Mac-Weg verwendet den vorhandenen Xcode-Account beziehungsweise ausdrücklich übergebene Apple-API-Zugangsdaten.
 
 ## Voraussetzung für Nachrichten zwischen zwei Geräten
 

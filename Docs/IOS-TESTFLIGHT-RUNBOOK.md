@@ -50,6 +50,31 @@ Vor **Start Build** kontrollieren:
 
 Den manuellen Lauf starten und dessen Commit, Buildnummer und Ergebnis aufzeichnen. Xcode Cloud verwendet die vorhandene App-/Team-Zuordnung für die Signierung. Erfolgreiches Signing ist erst durch das konkrete Archive-Ergebnis belegt. Bei einem Signing-Fehler die Ursache beheben; Bundle ID, Team oder Entitlements nicht zur Umgehung wechseln.
 
+### Lokaler Mac-Fallback bei ausgeschöpftem Cloud-Kontingent
+
+Beim Preflight am 13.12.2026 meldete Xcode Cloud **Usage Limit Reached** und nannte den **11. Januar 2027** als Kontingent-Neustart. Der vorbereitete Workflow wurde deshalb nicht gestartet; ein kostenpflichtiges Upgrade wurde nicht beauftragt. Der lokale Weg benötigt einen Mac mit vollständigem Xcode und bereits eingerichtetem Apple-Account für Team `355NB9T8RJ`.
+
+Der neue [Python-Helper](../scripts/build-testflight-candidate.py) ist fest an App-Commit `1faa2632aff9d2413321f87265c2a5a5bd47fca6` und den [erfolgreichen nativen Lauf 49133738902](https://github.com/bigbadboy1010/SecureChat/actions/runs/49133738902) gebunden. Er prüft diesen Beleg bei jeder Ausführung live, einschließlich Kryptoneubau, Release-Kompilierung und ausgeführter XCTest-Prüfung. Spätere Änderungen am Branch werden nicht still übernommen. Der Helper erstellt einen eigenen Checkout unter `~/Library/Application Support/PrivateRoom/BuildCandidates/`; vorhandene Projekte bleiben unberührt.
+
+```bash
+# Nur lesender Preflight; noch kein Checkout, Archive oder Upload.
+python3 scripts/build-testflight-candidate.py
+
+# Signiertes Release-Archive und Distributions-IPA erstellen und prüfen.
+python3 scripts/build-testflight-candidate.py --archive-only
+
+# Dasselbe geprüfte Archive zu Apple übertragen; einmaliger autorisierter Versuch.
+python3 scripts/build-testflight-candidate.py --execute
+```
+
+Der ausführbare [Mac-Launcher](../scripts/PrivateRoom-Build20.command) startet die letzte Variante. Launcher und Python-Helper müssen zunächst im selben `scripts`-Verzeichnis liegen. Standardmäßig verwendet Xcode seinen vorhandenen Account mit `-allowProvisioningUpdates`. Alternativ können ausschließlich ausdrücklich gewählte API-Zugangsdaten als vollständige Gruppe `--asc-key-id`, `--asc-issuer-id`, `--asc-key-path` oder `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_PATH` gesetzt werden. Keine Kombination unvollständiger Gruppen; der Helper sucht keine Zugangsdaten, liest keinen privaten Schlüsselinhalt und kopiert keinen Schlüssel.
+
+Geprüft werden das Quell-/Kryptomanifest, der Upload-only-Gate, feste Bundle-/Team-/Versionswerte, Apple-Signatur und Profil sowie `get-task-allow=false` in der **exportierten Distributions-App**. Das ursprüngliche Archive darf von Xcode zunächst mit einer Development-Identität signiert sein. `ITSAppUsesNonExemptEncryption=true` bleibt erhalten; ein Compliance-Code wird nicht ergänzt. Die automatische Buildnummernanpassung ist abgeschaltet. Für den Upload exportiert Xcode dasselbe unveränderte Archive erneut mit `destination=upload`; identische IPA-Bytes zum lokalen Prüfexport werden nicht behauptet.
+
+State, SHA-256-Nachweise und Logs bleiben im isolierten Build-Verzeichnis erhalten. Ein erfolgreich protokollierter Upload wird nicht erneut ausgeführt. Bei Apple **90592** bleibt die Ablehnung nachvollziehbar bestehen; erst nach geklärter Ursache ist ein ausdrückliches `--execute --retry-failed-upload` möglich. Nach Unterbrechung oder unklarem Uploadausgang sperrt der Helper automatische Wiederholung: zuerst den tatsächlichen Apple-Stand prüfen. State-Dateien oder alte Archive nicht löschen, um diese Sperre zu umgehen. Ein erfolgreicher lokaler Upload bestätigt weder abgeschlossene Apple-Verarbeitung noch Verfügbarkeit für Tester.
+
+Die portable Prüfung des Helpers besteht mit **71 neuen Tests**; zusammen mit den vier Kryptomanifest-Tests sind es **75/75**. Python-Kompilierung, Bash-Syntaxprüfung und `git diff --check` bestehen ebenfalls. Der echte GitHub-API-Preflight wurde erfolgreich ausgeführt. Im PR-Lauf wurde Mergecommit `4bd792aa8c5e19a5ab588ae8e43f6f0ed0826f6e` getestet; sein Tree `944d2cbe395a7e6115fa6a20da2b1ae089179d15` entspricht exakt dem gepinnten App-Commit. Dies ist kein Beleg eines bereits ausgeführten lokalen Mac-Archivs oder Apple-Uploads.
+
 ## 3. Archiv, Upload, Verarbeitung und Testerverfügbarkeit getrennt prüfen
 
 | Zustand | Erforderlicher Beleg |

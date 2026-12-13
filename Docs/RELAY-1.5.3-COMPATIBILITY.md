@@ -33,6 +33,12 @@ Beide Geräte brauchen einen kompatiblen neuen Client, ihre bestehende beziehung
 
 Die nativen Tests verwenden kontrollierte Transport-Stubs beziehungsweise synthetische Zustände. Sie sind kein Test gegen das produktive Relay. Insbesondere wird durch diese Ergebnisse keine erfolgreiche Kombination aus neuem Client und altem 0.2.2-Server behauptet.
 
+### Separat ausgeführte Serverprüfung
+
+Der vorbereitete private 0.3-Quellstand wurde unverändert materialisiert und anhand seiner Git-Blob-Hashes geprüft. Nach gezielten Dependency-Updates bestehen Typecheck und **64/64 unveränderte Serverregressionen** sowohl mit **Node 22.23.3** als auch mit **Node 24.24.0**. Vollständiger und reiner Produktions-Audit melden am 13.12. **0 bekannte Schwachstellen**. Paketänderungen, exakte Versionen, Advisory-Quellen und Belege sind ausschließlich im [privaten Relay-PR #5](https://github.com/bigbadboy1010/securechat-server-private/pull/5) dokumentiert; keine Betriebsdateien wurden in das öffentliche Client-Repository kopiert.
+
+Das bestätigt die getesteten Serververträge und die ausgeführten Runtime-Prüfungen. Der Bau und Scan des tatsächlichen Ziel-Images, seine Bereitstellung und der Austausch mit zwei echten iOS-Geräten bleiben getrennte Schritte. Die bestehende Produktion wurde nicht verändert.
+
 ## Konsequenz für TestFlight und Serverumstellung
 
 Ein installierbarer Build kann Oberfläche, lokale Notizen, Entsperrung, Persistenz und Bedienung prüfen. Der vollständige Zwei-Geräte-Chat benötigt zusätzlich den nachgewiesen kompatiblen Relay-Stand. Solange dieser fehlt, wird die Remote-Funktion nicht als abgenommen bezeichnet.
@@ -43,6 +49,6 @@ Der vorbereitete Server erzwingt Empfängerfreigaben im Produktionsmodus auch f�
 
 Die beiden Repository-Seiten `SecureChat` und `securechat-server-private` zeigen keine zugeordneten self-hosted Runner. Der Eigentümer hat seinen privaten Lenovo samt GitHub-Runner angeboten. Die anschließende Prüfung bestätigte **`lenovo-adaptive-linux-security`** und **`lenovo-glidertrackernew`**, jeweils Linux X64 und **Idle/online**, in ihren eigenen Repository-Zuordnungen. Die ursprüngliche Suche nur in den beiden PrivateRoom-Repositories war damit zu eng; die Registrierung des Lenovo ist belegt. Es wurde keine Repository-Zuordnung verändert und kein fremder Projektworkflow für PrivateRoom gestartet.
 
-Der direkte SSH-Verbindungsversuch aus der aktuellen Arbeitsumgebung scheiterte mit `Network is unreachable`, bevor eine Serverauthentifizierung möglich war. Es wurden keine Serverkonfigurationen verändert. Der native App-Build läuft unabhängig davon über macOS und Xcode Cloud.
+Der direkte SSH-Verbindungsversuch aus der aktuellen Arbeitsumgebung scheiterte mit `Network is unreachable`, bevor eine Serverauthentifizierung möglich war. Es wurden keine Serverkonfigurationen verändert. Die native App-Prüfung ist unabhängig davon auf GitHub macOS erfolgreich abgeschlossen; das signierte Archiv benötigt den lokalen Mac-Weg, solange das Xcode-Cloud-Kontingent erschöpft ist.
 
 Aktueller Apple-/Build-Status: [Release 1.5.3](RELEASE-1.5.3-TESTFLIGHT.md). Allgemeine Grenzen: [Sicherheitsrichtlinie](../SECURITY.md).
