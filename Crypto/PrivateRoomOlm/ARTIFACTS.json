@@ -1,6 +1,10 @@
 {
+  "schemaVersion": 2,
   "rust": "1.90.0",
-  "vodozemac": "0.11.1",
+  "rustVersionOutput": "rustc 1.90.0 (1159e78c4 2025-09-14)",
+  "xcodeVersionOutput": "Xcode 26.6\nBuild version 17F113",
+  "vodozemac": "0.11.2",
+  "sourceSHA256": "2afda5fa2f0f7ac1d92bac3a498b4f18b4143a61a21a5925bd88ff458a5e9ebe",
   "localBuildPathsRemapped": true,
   "artifacts": [
     {
@@ -20,8 +24,8 @@
     },
     {
       "path": "Vendor/PrivateRoomOlm.xcframework/ios-arm64/libprivateroom_olm.a",
-      "sha256": "431d1d1c33ba4e3ba1e8dfec870df7bff3a6a68b4b34fae70809387400eb6032",
-      "bytes": 23850632
+      "sha256": "95188b3de195f6f67161853ef20d416c68fe34305b2638a49d66cd2e90b2426f",
+      "bytes": 24077480
     },
     {
       "path": "Vendor/PrivateRoomOlm.xcframework/ios-arm64_x86_64-simulator/Headers/PrivateRoomOlm.h",
@@ -35,8 +39,8 @@
     },
     {
       "path": "Vendor/PrivateRoomOlm.xcframework/ios-arm64_x86_64-simulator/libprivateroom_olm.a",
-      "sha256": "526e301eb22938bb8bf3a115e47cf1f10e07680bd83050a719bab1dfaf9e7d64",
-      "bytes": 48067744
+      "sha256": "7d85611f97f50a56dbc0655d873fc32ae133bb8d47f0a5ae7f1f392ab479e62c",
+      "bytes": 48551040
     }
   ]
 }
