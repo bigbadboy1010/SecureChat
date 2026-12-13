@@ -4,13 +4,11 @@
 
 A private space for conversations: an iPhone/iPad messenger with encrypted local storage, deliberate contact verification and a clear account of its limits.
 
-**Status, 13 October 2026:** closed owner beta, under active development. The frozen integration candidate is **1.5.0 (16)**. Its native regression run passed **141 tests with zero failures**, and the signed build was installed and launched on the owner’s iPhone. The owner confirmed that build 15 works; this is useful owner feedback, not exhaustive acceptance of every build-16 flow.
+**Development status, 13 December 2026:** the current remediation candidate is **1.5.3 (20)**, based on the unmerged 1.5.2 (19) security branch. It updates vodozemac to 0.11.2, repairs receipt/outbox and deletion lifecycles, delays sensitive-state loading until unlock, and improves the adaptive chat/pairing interface. Implementation details, migration rules, current validation evidence and remaining work are recorded in [the remediation report](Docs/REMEDIATION-2026-12-13.md).
 
-Two native candidate-16 simulators exchanged signed version-3 contact codes; all **17 SC3 groups** matched and were compared and trusted through the actual interface. Intro replay, iPad text-size setting 8, Reduce Motion and basic intro VoiceOver activation were checked. Actual native relay message exchange is still pending. The exact frozen archive **1.5.0 (16)** was uploaded once through the official Xcode distribution path on **13 October 2026 at 15:29:59 CEST**. App Store Connect visibly lists version 1.5.0 / build 16 as **Verarbeitung läuft** (processing). TestFlight tester availability is not yet confirmed; the encryption-compliance dialog remains pending.
+This is a source candidate, not an accepted production release. The existing security/distribution gate remains closed: independent integration review, physical two-device interoperability, coordinated relay rollout and Apple encryption declarations require separate evidence. Historical simulator/build results are not acceptance of candidate 20. No independent audit, TestFlight availability or live backend upgrade is claimed by this change.
 
-The approved-owner-beta relay and redesigned site went live at **12:00:14 UTC**; the live backend remains **0.2.0**, with **26 accepted backend regressions**. Backend **0.2.1**, including operator-only device revocation and **39 passing staged regressions**, awaits final deployment proof. It is not claimed live here. German beta information, URLs, reviewer instructions and the public contact were saved in App Store Connect. No tester invitation, Apple Review submission, App Store approval or independent security audit is claimed.
-
-PrivateRoom is not yet suitable for high-sensitivity communication. **Unreleased 1.5.2 (19)** now uses vodozemac Olm for new messages; distributed 1.5.1 (18) still has no forward secrecy. App-integration review and Apple encryption compliance remain release gates. See [the implementation and limits](Docs/FORWARD-SECRECY-2026-10-18.md) and [prepared release status](Docs/RELEASE-1.5.2-SECURITY.md).
+The October implementation and release history remains in [the forward-secrecy design](Docs/FORWARD-SECRECY-2026-10-18.md), [candidate-19 release status](Docs/RELEASE-1.5.2-SECURITY.md) and [October review](Docs/PRIVATEROOM-REVIEW-2026-10-13.md). Distributed legacy builds used static pairwise encryption; they do not gain forward secrecy from a source change in this branch.
 
 ## What the candidate implements
 
@@ -23,7 +21,7 @@ PrivateRoom is not yet suitable for high-sensitivity communication. **Unreleased
 - **Intentional sharing:** transcripts are plaintext exports. The app shows the content and warning before sharing. Its explicit clipboard-copy actions remain local to the device and expire after one minute.
 - **A focused interface:** animated introduction with Reduce Motion support, Chats / Kontakte / Privatsphäre, direct contact-to-chat actions and technical configuration outside the ordinary messaging flow.
 
-Verification covers the observed tests and interface actions described above, not every device or operating condition. The selected physical build-15 storage-protection fixture passed once without a skip, and its implementation/test sources are unchanged in build 16; this checks protection metadata, backup exclusion and selective cleanup, not file reads while the phone is locked. Exact boundaries are recorded in the [review](Docs/PRIVATEROOM-REVIEW-2026-10-13.md).
+Current validation is tracked in the dated remediation report and exact-commit GitHub Actions runs. The iOS workflow rebuilds device and simulator cryptographic libraries from the locked sources, checks their source/artifact manifest, runs the hosted Swift tests and compiles Release. The dependency workflow runs Rust regressions, current RustSec advisories and a complete Cargo dependency-graph SBOM. These checks do not replace physical-device or independent integration acceptance.
 
 ## Data and trust boundaries
 
@@ -42,24 +40,22 @@ Camera and microphone access follows user-initiated QR, photo or video actions. 
 
 ## Active cryptography, without inflated claims
 
-The active protocol-2 path uses Apple's CryptoKit primitives:
+New remote messages in this source candidate use **vodozemac 0.11.2 Olm** through the bounded Rust bridge. It supplies the existing reviewed Olm construction; PrivateRoom's integration and lifecycle still need their own independent review.
 
-| Purpose | Current implementation |
+| Purpose | Current source candidate |
 |---|---|
-| Device signing identity | Ed25519 |
-| Pairwise agreement | Static X25519 identity keys |
-| Key derivation | HKDF-SHA256 |
-| Message/local-store protection | AES-GCM authenticated encryption |
-| Contact verification | SC3 fingerprint of both complete public identities |
+| Device signing identity and signed contact codes | Ed25519 through CryptoKit |
+| New remote message encryption | vodozemac Olm, signed prekey binding and persisted ratchet state |
+| Retry behavior | Persisted identical packet ID, ciphertext and signature |
+| Local encrypted stores | AES-GCM with device-bound Keychain keys |
+| Contact verification | Full SC3 fingerprint; 16 variable hexadecimal groups, with the SC3 format prefix shown separately |
 | Relay requests | Peer-bound Ed25519 signatures; signed enrollment proves key possession |
 
-The in-tree experimental ratchet work is **disabled**, has not received an independent protocol audit and does not justify Signal-protocol, forward-secrecy or post-compromise-security claims. A well-known primitive does not automatically validate the surrounding protocol, state handling or product.
-
-A future reviewed MLS/OpenMLS integration is being considered. It is not integrated or promised as a shipped feature; its provider, storage, device binding and migration boundaries require their own review. See the [future protocol work](Docs/PRIVATEROOM-REVIEW-2026-10-13.md#future-protocol-work) for the acceptance conditions and primary references.
+Legacy protocol helpers remain for explicit compatibility tests and migration boundaries. They are not an automatic fallback for failed Olm sends. The disabled experimental custom ratchet does not justify additional security claims. Olm integration does not make this app Signal, anonymous or independently audited.
 
 ## Testing the owner beta
 
-1. Build on a trusted Mac with an installed Xcode toolchain and the matching iOS SDK. Open `PrivateChat.xcodeproj`; the existing scheme remains `PrivateChat`.
+1. Build on a trusted Mac with an installed Xcode toolchain and the matching iOS SDK. Follow [the source/artifact verification instructions](Docs/SBOM.md#building-the-cryptographic-libraries); open `PrivateChat.xcodeproj`, scheme `PrivateChat`.
 2. Keep the existing registered bundle identity `org.francois.PrivateChat` for the owner's app. A separate developer fork needs its own signing identity; changing an identifier is not a security migration strategy.
 3. Start with local notes. Connecting PrivateRoom is an explicit user action, not an automatic effect of saving a URL.
 4. For remote tests, use the approved beta relay contract and two separate approved test identities. Share both contact codes and compare the full SC3 number on both devices through a trusted second channel.

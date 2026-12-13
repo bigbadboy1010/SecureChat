@@ -32,7 +32,7 @@ final class AppContainer: ObservableObject {
         self.startupErrorMessage = startupErrorMessage
         self.hasCriticalStartupFailure = hasCriticalStartupFailure
         self.isUnlocked = false
-        conversationService.endUserSession()
+        conversationService.suspendSensitiveState()
         criticalFailureSubscription = conversationService.$criticalSessionFailure
             .compactMap { $0 }
             .sink { [weak self] failure in
@@ -77,7 +77,9 @@ final class AppContainer: ObservableObject {
                 attachmentStore: attachmentStore,
                 forwardSecretStore: try EncryptedForwardSecretStore(keychain: keychain)
             )
-            guard service.load() else {
+            // Read only the unlock policy before authentication. Conversation
+            // history and Olm pickles are loaded by prepareUserSession().
+            guard service.loadSecurityConfiguration() else {
                 throw PrivateChatError.persistenceFailed(
                     service.lastErrorMessage ?? "Sicherheitszustand konnte nicht geladen werden"
                 )
@@ -104,7 +106,6 @@ final class AppContainer: ObservableObject {
                 transportCoordinator: transportCoordinator,
                 forwardSecretStore: InMemoryForwardSecretStore()
             )
-            service.load()
             return AppContainer(
                 conversationService: service,
                 biometricGate: biometricGate,
@@ -130,8 +131,8 @@ final class AppContainer: ObservableObject {
         }
 
         if conversationService.securityState.requireBiometricUnlock == false {
-            guard conversationService.beginUserSession() else {
-                startupErrorMessage = conversationService.criticalSessionFailure
+            guard conversationService.prepareUserSession() else {
+                startupErrorMessage = conversationService.criticalSessionFailure ?? conversationService.lastErrorMessage
                 return
             }
             isUnlocked = true
@@ -142,8 +143,8 @@ final class AppContainer: ObservableObject {
         do {
             try await biometricGate.unlock(reason: "PrivateRoom entsperren")
             guard unlockRequestID == requestID, isInBackground == false, Task.isCancelled == false else { return }
-            guard conversationService.beginUserSession() else {
-                startupErrorMessage = conversationService.criticalSessionFailure
+            guard conversationService.prepareUserSession() else {
+                startupErrorMessage = conversationService.criticalSessionFailure ?? conversationService.lastErrorMessage
                 return
             }
             isUnlocked = true
@@ -161,7 +162,7 @@ final class AppContainer: ObservableObject {
         isUnlocking = false
         isUnlocked = false
         biometricGate.cancel()
-        conversationService.endUserSession()
+        conversationService.suspendSensitiveState()
         enrollmentTask?.cancel()
         enrollmentTask = nil
         PrivateRoomPreviewFiles.cleanupOwnedFiles()

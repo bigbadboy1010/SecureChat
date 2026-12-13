@@ -30,6 +30,13 @@ struct Request {
     remove_keys: Option<Vec<String>>,
 }
 fn required(v: Option<String>) -> Result<String, &'static str> { v.ok_or("missing_parameter") }
+fn peer_id(value: Option<String>) -> Result<String, &'static str> {
+    let value = required(value)?;
+    if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+        return Err("invalid_peer");
+    }
+    Ok(value)
+}
 fn key(s: &str) -> Result<Curve25519PublicKey, &'static str> {
     let k = Curve25519PublicKey::from_base64(s).map_err(|_| "invalid_key")?;
     if k.to_base64() != s { return Err("noncanonical_key"); }
@@ -61,9 +68,14 @@ fn run(input: &[u8]) -> Result<Value, &'static str> {
             if keys.len() > 1000 { return Err("key_capacity"); }
             for k in keys { account.remove_one_time_key(key(&k)?); }
         }
+        // Only the application contact-deletion / explicit re-verification
+        // transaction may request this. Never use it to recover automatically
+        // from identity_changed. The local account and consumed OTKs stay intact.
+        "forget_peer" => {
+            state.peers.remove(&peer_id(r.peer)?);
+        }
         "outbound" | "encrypt" | "decrypt" => {
-            let peer_id = required(r.peer)?;
-            if peer_id.len() != 64 || !peer_id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) { return Err("invalid_peer"); }
+            let peer_id = peer_id(r.peer)?;
             let identity = required(r.identity)?;
             let identity_key = key(&identity)?;
             if identity_key == account.curve25519_key() { return Err("self_session"); }
@@ -203,5 +215,62 @@ mod tests {
         bad["body"] = json!(vodozemac::base64_encode(bytes));
         assert!(receive(&mut b,&a,&sid,&bad).is_err()); assert_eq!(b,before);
         assert!(receive(&mut b,&a,&sid,&m).is_ok());
+    }
+
+    #[test]
+    fn forgetting_a_peer_preserves_local_account_and_cannot_recover_consumed_prekeys() {
+        let (mut a, mut b, sid) = peers();
+        let message = encrypt(&mut a, &b, &sid, "delivered before explicit deletion");
+        receive(&mut b, &a, &sid, &message).unwrap();
+        let account_before = b["state"]["account"].clone();
+        let forgotten = exec(json!({
+            "action": "forget_peer", "state": b["state"], "peer": "a".repeat(64)
+        }));
+        b["state"] = forgotten["state"].clone();
+        assert_eq!(b["state"]["account"], account_before);
+        assert!(b["state"]["peers"].as_object().unwrap().is_empty());
+        assert!(receive(&mut b, &a, &sid, &message).is_err());
+    }
+
+    #[test]
+    fn deleting_a_peer_releases_one_capacity_slot_without_forgetting_other_contacts() {
+        let mut a = fresh();
+        let b = fresh();
+        let keys = exec(json!({"action": "keys", "state": b["state"], "count": 1}));
+        let otk = keys["keys"].as_object().unwrap().values().next().unwrap().clone();
+        for index in 0..256 {
+            let result = exec(json!({
+                "action": "outbound", "state": a["state"],
+                "peer": format!("{index:064x}"), "identity": b["identity"], "one_time_key": otk
+            }));
+            a["state"] = result["state"].clone();
+        }
+        let next_peer = format!("{:064x}", 256);
+        let request = json!({
+            "action": "outbound", "state": a["state"],
+            "peer": next_peer, "identity": b["identity"], "one_time_key": otk
+        });
+        assert_eq!(run(request.to_string().as_bytes()), Err("peer_capacity"));
+        let retained = a["state"]["peers"][format!("{:064x}", 1)].clone();
+        let account = a["state"]["account"].clone();
+        a["state"] = exec(json!({
+            "action": "forget_peer", "state": a["state"], "peer": format!("{:064x}", 0)
+        }))["state"].take();
+        assert_eq!(a["state"]["account"], account);
+        assert_eq!(a["state"]["peers"][format!("{:064x}", 1)], retained);
+        a["state"] = exec(json!({
+            "action": "outbound", "state": a["state"],
+            "peer": next_peer, "identity": b["identity"], "one_time_key": otk
+        }))["state"].take();
+        assert_eq!(a["state"]["peers"].as_object().unwrap().len(), 256);
+    }
+
+    #[test]
+    fn forgetting_peer_rejects_noncanonical_identifier_without_mutating_input() {
+        let (a, _, _) = peers();
+        let before = a["state"].clone();
+        let request = json!({"action": "forget_peer", "state": before, "peer": "A".repeat(64)});
+        assert_eq!(run(request.to_string().as_bytes()), Err("invalid_peer"));
+        assert_eq!(a["state"], before);
     }
 }

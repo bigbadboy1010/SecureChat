@@ -30,10 +30,10 @@ struct ChatDetailsView: View {
         NavigationStack {
             List {
                 headerSection
-                analyticsSection
                 securitySection
-                exportSection
                 actionsSection
+                exportSection
+                analyticsSection
             }
             .navigationTitle("Chat-Details")
             .navigationBarTitleDisplayMode(.inline)
@@ -110,6 +110,7 @@ struct ChatDetailsView: View {
 
     private var analyticsSection: some View {
         SwiftUI.Section {
+            DisclosureGroup("Nachrichtenzähler") {
             LabeledContent("Nachrichten", value: "\(analytics.messageCount)")
             LabeledContent("Eingehend", value: "\(analytics.incomingCount)")
             LabeledContent("Ausgehend", value: "\(analytics.outgoingCount)")
@@ -117,6 +118,7 @@ struct ChatDetailsView: View {
             LabeledContent("Markiert", value: "\(analytics.starredCount)")
             LabeledContent("Ausstehend", value: "\(analytics.pendingCount)")
             LabeledContent("Fehler", value: "\(analytics.failedCount)")
+            }
         } header: {
             Text("Übersicht")
         }

@@ -3,6 +3,7 @@ import SwiftUI
 struct SafetyNumberView: View {
     @ObservedObject var service: ConversationService
     let peer: TrustedPeer
+    var onVerified: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var confirmedGroupIndexes: Set<Int> = []
     @State private var comparedOnTrustedChannel = false
@@ -12,7 +13,7 @@ struct SafetyNumberView: View {
         service.trustedPeers.first(where: { $0.id == peer.id }) ?? peer
     }
     private var groups: [String] {
-        currentPeer.safetyNumber.split(separator: " ").map(String.init)
+        SafetyNumberPresentation.comparisonGroups(for: currentPeer.safetyNumber)
     }
     private var allGroupsConfirmed: Bool {
         groups.isEmpty == false && confirmedGroupIndexes.count == groups.count && comparedOnTrustedChannel
@@ -75,13 +76,14 @@ struct SafetyNumberView: View {
                     .font(.subheadline)
                 Button {
                     guard service.verifyPeer(id: currentPeer.id) else { return }
+                    onVerified?()
                     dismiss()
                 } label: {
                     Label("Identität bestätigen", systemImage: "checkmark.seal")
                         .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 48)
                 }
-                .disabled(allGroupsConfirmed == false)
+                .disabled(!allGroupsConfirmed || currentPeer.trustState == .blocked)
             } footer: {
                 Text("Eine passende Nummer bestätigt eure Geräte-Schlüssel. Sie schützt nicht vor einem kompromittierten Gerät oder dem Weitergeben von Inhalten durch Empfänger.")
             }

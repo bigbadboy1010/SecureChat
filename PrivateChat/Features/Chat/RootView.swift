@@ -4,6 +4,7 @@ struct RootView: View {
     @ObservedObject var container: AppContainer
     @AppStorage("PrivateRoom.didOnboard.v1") private var didOnboard = false
     @AppStorage("PrivateRoom.didAcceptBetaDisclaimer.v1") private var didAcceptBetaDisclaimer = false
+    @AppStorage(PrivateRoomAppearance.preferenceKey) private var appearance: PrivateRoomAppearance = .system
 
     var body: some View {
         Group {
@@ -20,7 +21,7 @@ struct RootView: View {
                 UnlockView(container: container)
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(appearance.colorScheme)
         .tint(SecureChatDesign.brandCyan)
     }
 

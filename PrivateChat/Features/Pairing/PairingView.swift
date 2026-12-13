@@ -10,18 +10,29 @@ struct PairingView: View {
     @State private var importMessage: String?
     @State private var chatToOpen: StoredConversation?
     @State private var peerToBlock: TrustedPeer?
+    @State private var peerToVerify: TrustedPeer?
+    @State private var showOwnCode = false
+    @State private var hasScannedCode = false
+    @State private var importedPeerID: String?
+    @State private var isConnecting = false
 
     var body: some View {
         NavigationStack {
             List {
                 SwiftUI.Section {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("Ein Kontakt.\nEin bewusster Anfang.")
+                        Text("Kontakt hinzufügen")
                             .font(.title2.weight(.bold))
                             .foregroundStyle(PrivateChatDesign.textPrimary)
-                        Text("Tauscht eure Codes aus. Danach vergleicht ihr die SC3-Sicherheitsnummer auf beiden Geräten über einen vertrauten zweiten Kanal.")
+                        Text("1. Tauscht eure Kontakt-Codes aus.\n2. Vergleicht gemeinsam die Sicherheitsnummer.\n3. Bestätigt die Identität auf beiden Geräten.")
                             .font(.subheadline)
                             .foregroundStyle(PrivateChatDesign.textSecondary)
+                        Button { showOwnCode = true } label: {
+                            Label("Meinen Code zeigen", systemImage: "qrcode")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                        }
+                        .buttonStyle(.bordered)
                         Button {
                             showScanner = true
                         } label: {
@@ -47,6 +58,33 @@ struct PairingView: View {
                             Label(importMessage, systemImage: "person.crop.circle.badge.checkmark")
                                 .font(.footnote)
                                 .foregroundStyle(PrivateChatDesign.brandCyan)
+                            if let importedPeerID,
+                               let peer = service.trustedPeers.first(where: { $0.id == importedPeerID && $0.trustState == .verified }) {
+                                if service.securityState.transportMode == .localOnly {
+                                    Button {
+                                        guard !isConnecting else { return }
+                                        isConnecting = true
+                                        Task {
+                                            _ = await service.enablePrivateRoomRelay()
+                                            isConnecting = false
+                                        }
+                                    } label: {
+                                        HStack {
+                                            Label("PrivateRoom verbinden", systemImage: "network")
+                                            if isConnecting { ProgressView() }
+                                        }
+                                        .frame(minHeight: 44)
+                                    }
+                                    .disabled(isConnecting)
+                                }
+                                Button { openChat(with: peer) } label: {
+                                    Label("Gespräch öffnen", systemImage: "bubble.left.and.bubble.right")
+                                        .frame(minHeight: 44)
+                                }
+                                Text("Der Kontakt muss deine Identität ebenfalls prüfen und PrivateRoom online öffnen, damit ihr Nachrichten austauschen könnt.")
+                                    .font(.caption)
+                                    .foregroundStyle(PrivateChatDesign.textSecondary)
+                            }
                         }
                     }
                     .privateChatGlassCard(padding: 20, cornerRadius: 24)
@@ -110,14 +148,19 @@ struct PairingView: View {
             .scrollContentBackground(.hidden)
             .background(PrivateChatDesign.pageGradient.ignoresSafeArea())
             .navigationTitle("Kontakte")
-            .privateChatErrorAlert(service: service)
+            .privateChatErrorAlert(service: service,
+                isActive: !showScanner && !showProfile && !showOwnCode && peerToVerify == nil && chatToOpen == nil)
             .onAppear { refreshLocalPairingCode() }
-            .sheet(isPresented: $showScanner) {
+            .sheet(isPresented: $showScanner, onDismiss: {
+                guard hasScannedCode else { return }
+                hasScannedCode = false
+                importInboundPairingCode()
+            }) {
                 NavigationStack {
                     QRScannerView { code in
                         inboundPairingCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
+                        hasScannedCode = true
                         showScanner = false
-                        Task { @MainActor in importInboundPairingCode() }
                     }
                     .navigationTitle("Kontakt-Code scannen")
                     .navigationBarTitleDisplayMode(.inline)
@@ -126,6 +169,14 @@ struct PairingView: View {
                             Button("Schließen") { showScanner = false }
                         }
                     }
+                }
+            }
+            .sheet(isPresented: $showOwnCode) { ownCodeSheet }
+            .sheet(item: $peerToVerify) { peer in
+                NavigationStack {
+                    SafetyNumberView(service: service, peer: peer, onVerified: {
+                        importMessage = "Identität geprüft. Ihr könnt jetzt die Verbindung und euer erstes Gespräch starten."
+                    })
                 }
             }
             .sheet(isPresented: $showProfile) { profileSheet }
@@ -151,6 +202,42 @@ struct PairingView: View {
             } message: {
                 Text("An diesen Kontakt wird nicht mehr gesendet. Der lokale Verlauf bleibt erhalten. Zum erneuten Freigeben ist eine neue Prüfung nötig.")
             }
+        }
+    }
+
+    private var ownCodeSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    Text(service.localIdentity.displayName).font(.title2.weight(.semibold))
+                    if !localPairingCode.isEmpty {
+                        QRCodeImageView(payload: localPairingCode)
+                            .frame(width: 240, height: 240)
+                            .padding(16)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 20))
+                    } else {
+                        Text("Code noch nicht verfügbar")
+                    }
+                    Text("Lass deinen Kontakt diesen Code scannen. Scanne anschließend seinen Code und vergleicht eure Sicherheitsnummern.")
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(PrivateChatDesign.textSecondary)
+                    ShareLink(item: localPairingCode) {
+                        Label("Meinen Code teilen", systemImage: "square.and.arrow.up").frame(minHeight: 44)
+                    }
+                    .disabled(localPairingCode.isEmpty)
+                    Text("Enthält deinen öffentlichen Namen und öffentliche Schlüssel. Private Schlüssel bleiben auf diesem Gerät.")
+                        .font(.footnote)
+                        .foregroundStyle(PrivateChatDesign.textSecondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(24)
+                .frame(maxWidth: 520)
+                .frame(maxWidth: .infinity)
+            }
+            .background(PrivateChatDesign.pageGradient)
+            .navigationTitle("Mein Kontakt-Code")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Schließen") { showOwnCode = false } } }
         }
     }
 
@@ -217,6 +304,7 @@ struct PairingView: View {
                 }
             }
             .navigationTitle("Dein Anzeigename")
+            .privateChatErrorAlert(service: service)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -246,6 +334,11 @@ struct PairingView: View {
         guard service.importPeer(from: code) else { importMessage = nil; return }
         inboundPairingCode = ""
         importMessage = "Code übernommen. Vergleicht jetzt eure Sicherheitsnummern."
+        importedPeerID = service.lastImportedPeerID
+        if let importedPeerID, let peer = service.trustedPeers.first(where: { $0.id == importedPeerID }),
+           peer.trustState == .unverified {
+            peerToVerify = peer
+        }
     }
 
     private func openChat(with peer: TrustedPeer) {
@@ -260,9 +353,9 @@ struct PairingView: View {
 
     private func trustTitle(_ state: TrustState) -> String {
         switch state {
-        case .verified: return "Identität von dir geprüft"
-        case .unverified: return "Prüfung noch offen"
-        case .blocked: return "Kontakt blockiert"
+        case .verified: return String(localized: "Identität von dir geprüft")
+        case .unverified: return String(localized: "Prüfung noch offen")
+        case .blocked: return String(localized: "Kontakt blockiert")
         }
     }
 

@@ -1,5 +1,49 @@
 import Foundation
 
+/// Local deletion decisions must survive relay retries and process restarts.
+/// Only authenticated incoming message identities are retained; no body is stored.
+struct MessageDeletionTombstone: Codable, Equatable {
+    let senderID: String
+    let messageID: UUID
+    let expiresAt: Date
+
+    var key: String { senderID + "/" + messageID.uuidString.lowercased() }
+}
+
+struct MessageCryptoDeletion: Codable, Equatable, Hashable {
+    let messageID: UUID
+    let peerID: String
+}
+
+/// History and deletion decisions are encrypted and committed together.
+/// Pending draft cleanup is a durable journal for the separate draft store.
+struct MessageStoreSnapshot: Codable, Equatable {
+    let version: Int
+    var conversations: [StoredConversation]
+    var deletionTombstones: [MessageDeletionTombstone]
+    var pendingDraftDeletions: Set<UUID>
+    var discardedLegacyDraftIDs: Set<UUID>
+    var pendingMessageCryptoDeletions: Set<MessageCryptoDeletion>
+    var pendingPeerCryptoDeletions: Set<String>
+
+    init(
+        conversations: [StoredConversation] = [],
+        deletionTombstones: [MessageDeletionTombstone] = [],
+        pendingDraftDeletions: Set<UUID> = [],
+        discardedLegacyDraftIDs: Set<UUID> = [],
+        pendingMessageCryptoDeletions: Set<MessageCryptoDeletion> = [],
+        pendingPeerCryptoDeletions: Set<String> = []
+    ) {
+        version = 1
+        self.conversations = conversations
+        self.deletionTombstones = deletionTombstones
+        self.pendingDraftDeletions = pendingDraftDeletions
+        self.discardedLegacyDraftIDs = discardedLegacyDraftIDs
+        self.pendingMessageCryptoDeletions = pendingMessageCryptoDeletions
+        self.pendingPeerCryptoDeletions = pendingPeerCryptoDeletions
+    }
+}
+
 enum MessageDeliveryStatus: String, Codable, Equatable, CaseIterable {
     case queued
     case sending

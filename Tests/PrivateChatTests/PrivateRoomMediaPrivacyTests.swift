@@ -79,7 +79,7 @@ final class PrivateRoomDraftDurabilityTests: XCTestCase {
     func testFailedLegacyMigrationKeepsOriginalUntilEncryptedWriteSucceeds() throws {
         let store = ControlledDraftStore()
         let service = makeService(store: store)
-        let id = UUID()
+        let id = try XCTUnwrap(service.createConversation(title: "Draft fixture", peerID: nil))
         let suite = "PrivateRoom-Owned-Draft-Test-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -101,10 +101,10 @@ final class PrivateRoomDraftDurabilityTests: XCTestCase {
         XCTAssertNil(defaults.string(forKey: key))
     }
 
-    func testFailedDraftSaveAndDeleteCannotReportSuccessOrRemoveDurableContent() {
+    func testFailedDraftSaveAndDeleteCannotReportSuccessOrRemoveDurableContent() throws {
         let store = ControlledDraftStore()
         let service = makeService(store: store)
-        let id = UUID()
+        let id = try XCTUnwrap(service.createConversation(title: "Draft fixture", peerID: nil))
         XCTAssertTrue(service.saveDraft("preserved", conversationID: id))
         store.failWrites = true
         XCTAssertFalse(service.saveDraft("replacement", conversationID: id))

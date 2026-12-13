@@ -4,6 +4,41 @@ import XCTest
 
 @MainActor
 final class AppContainerPrivacyTests: XCTestCase {
+    func testHistoryRemainsUnloadedUntilAuthenticationAndIsReleasedOnLock() async {
+        let fixture = Fixture(preloadSensitiveState: false, seedConversation: true)
+        XCTAssertEqual(fixture.messageStore.loadCount, 0)
+        XCTAssertTrue(fixture.service.conversations.isEmpty)
+
+        let unlock = Task { await fixture.container.unlock() }
+        await fixture.gate.waitForRequest(1)
+        XCTAssertEqual(fixture.messageStore.loadCount, 0, "A pending authentication cannot decrypt history")
+        fixture.gate.complete(1)
+        await unlock.value
+        XCTAssertEqual(fixture.messageStore.loadCount, 1)
+        XCTAssertEqual(fixture.service.conversations.count, 1)
+
+        fixture.container.lock()
+        XCTAssertTrue(fixture.service.conversations.isEmpty, "Lock must release retained plaintext history")
+        XCTAssertNil(fixture.service.currentUserSessionID)
+
+        let secondUnlock = Task { await fixture.container.unlock() }
+        await fixture.gate.waitForRequest(2)
+        fixture.gate.complete(2)
+        await secondUnlock.value
+        XCTAssertEqual(fixture.messageStore.loadCount, 2)
+        XCTAssertEqual(fixture.service.conversations.count, 1, "Lock must not delete persisted history")
+    }
+
+    func testRejectedAuthenticationNeverLoadsHistory() async {
+        let fixture = Fixture(preloadSensitiveState: false, seedConversation: true)
+        let unlock = Task { await fixture.container.unlock() }
+        await fixture.gate.waitForRequest(1)
+        fixture.gate.complete(1, error: PrivateChatError.biometricFailed)
+        await unlock.value
+        XCTAssertEqual(fixture.messageStore.loadCount, 0)
+        XCTAssertTrue(fixture.service.conversations.isEmpty)
+    }
+
     func testStartupIsLockedAndClosesTheStandaloneServiceGate() {
         let fixture = Fixture()
         XCTAssertFalse(fixture.container.isUnlocked)
@@ -168,21 +203,27 @@ final class AppContainerPrivacyTests: XCTestCase {
         let service: ConversationService
         let gate: ControlledBiometricGate
         let container: AppContainer
+        let messageStore: CountingPrivacyMessageStore
 
-        init(requireBiometrics: Bool = true, criticalStartupFailure: Bool = false) {
+        init(requireBiometrics: Bool = true, criticalStartupFailure: Bool = false,
+             preloadSensitiveState: Bool = true, seedConversation: Bool = false) {
             let signing = Curve25519.Signing.PrivateKey()
             let crypto = CryptoService()
             let identity = LocalIdentity(id: crypto.peerID(publicKeyData: signing.publicKey.rawRepresentation),
                                          displayName: "Synthetic lifecycle tester", keyAgreementPrivateKey: .init(), signingPrivateKey: signing)
             var settings = AppSecurityState.secureDefault
             settings.requireBiometricUnlock = requireBiometrics
+            let history = CountingPrivacyMessageStore(seed: seedConversation
+                ? [StoredConversation(conversation: Conversation(title: "Synthetic retained note", peerID: nil), messages: [])]
+                : [])
+            messageStore = history
             let localService = ConversationService(
-                localIdentity: identity, messageStore: MockMessageStore(), draftStore: MockDraftStore(),
+                localIdentity: identity, messageStore: history, draftStore: MockDraftStore(),
                 peerTrustStore: MockPeerTrustStore(), settingsStore: MockSecuritySettingsStore(seed: settings),
                 relayPacketLedgerStore: MockRelayPacketLedgerStore(), identityManager: MockIdentityManager(localIdentity: identity),
                 crypto: crypto, transportCoordinator: MockTransportCoordinator(), forwardSecretStore: InMemoryForwardSecretStore()
             )
-            XCTAssertTrue(localService.load())
+            XCTAssertTrue(preloadSensitiveState ? localService.load() : localService.loadSecurityConfiguration())
             let controlledGate = ControlledBiometricGate()
             service = localService
             gate = controlledGate
@@ -191,6 +232,21 @@ final class AppContainerPrivacyTests: XCTestCase {
                                      hasCriticalStartupFailure: criticalStartupFailure)
         }
     }
+}
+
+@MainActor
+private final class CountingPrivacyMessageStore: MessageStoring {
+    private var stored: [StoredConversation]
+    private(set) var loadCount = 0
+
+    init(seed: [StoredConversation]) { stored = seed }
+
+    func load() throws -> [StoredConversation] {
+        loadCount += 1
+        return stored
+    }
+
+    func save(_ conversations: [StoredConversation]) throws { stored = conversations }
 }
 
 /// No LocalAuthentication, networking or user keychain operations occur.

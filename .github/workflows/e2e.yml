@@ -17,9 +17,35 @@ jobs:
   test:
     name: iOS build + unit tests
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+
+      - name: Build all crypto libraries from pinned reviewed sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.90.0 --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+          Crypto/PrivateRoomOlm/build-xcframework.sh "$RUNNER_TEMP/PrivateRoomOlm.xcframework"
+          rm -rf Vendor/PrivateRoomOlm.xcframework
+          cp -R "$RUNNER_TEMP/PrivateRoomOlm.xcframework" Vendor/PrivateRoomOlm.xcframework
+          python3 scripts/crypto-artifacts.py record
+          python3 scripts/crypto-artifacts.py verify
+
+      - name: Preserve source-bound crypto artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: privateroom-olm-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            Vendor/PrivateRoomOlm.xcframework/
+            Crypto/PrivateRoomOlm/ARTIFACTS.json
+          retention-days: 90
 
       - name: Xcode version
         run: xcodebuild -version
@@ -63,7 +89,8 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          xcodebuild -project PrivateChat.xcodeproj -scheme PrivateChat -configuration Debug -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" CODE_SIGNING_ALLOWED=NO clean test 2>&1 | tee build-test.log
+          mkdir -p build
+          xcodebuild -project PrivateChat.xcodeproj -scheme PrivateChat -configuration Debug -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" -resultBundlePath build/PrivateRoom-tests.xcresult CODE_SIGNING_ALLOWED=NO clean test 2>&1 | tee build-test.log
 
       - name: Release compile gate
         shell: bash
@@ -71,12 +98,22 @@ jobs:
           set -o pipefail
           xcodebuild -project PrivateChat.xcodeproj -scheme PrivateChat -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee build-release.log
 
+      - name: Export native rendering evidence
+        if: always()
+        shell: bash
+        run: |
+          if [ -d build/PrivateRoom-tests.xcresult ]; then
+            xcrun xcresulttool export attachments --path build/PrivateRoom-tests.xcresult --output-path build/screenshots
+          fi
+
       - name: Upload Xcode logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: securechat-xcode-logs
           path: |
             build-test.log
             build-release.log
-          retention-days: 30
+            build/PrivateRoom-tests.xcresult/
+            build/screenshots/
+          retention-days: 90

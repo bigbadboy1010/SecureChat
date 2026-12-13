@@ -45,3 +45,8 @@ coverage/
 .vscode/
 # Reproducible Rust bridge build output (source and Cargo.lock are tracked).
 Crypto/PrivateRoomOlm/target/
+
+# Generated validation outputs
+__pycache__/
+build/PrivateRoom-tests.xcresult/
+build/screenshots/

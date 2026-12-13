@@ -431,6 +431,272 @@ final class UserSessionPrivacyTests: XCTestCase {
         XCTAssertEqual(fixture.service.lastRelaySyncSummary?.rejectedCount, 1)
     }
 
+    func testDurablePeerDeletionIntentSurvivesTrustWriteFailureAndRepairsBeforeUnlock() throws {
+        let fixture = try Fixture(outgoingMessage: true)
+        let chat = try XCTUnwrap(fixture.service.conversations.first)
+        let message = try XCTUnwrap(chat.messages.first)
+        XCTAssertTrue(fixture.service.saveDraft("deleted contact draft", conversationID: chat.id))
+        fixture.peers.failSaves = true
+        fixture.service.deletePeer(id: fixture.bob.id)
+        XCTAssertTrue(fixture.messages.persisted.isEmpty, "The deletion decision is already durable")
+        XCTAssertEqual(fixture.peers.persisted.count, 1, "The failed trust-store write must be retried")
+        XCTAssertNil(fixture.service.currentUserSessionID)
+        XCTAssertNotNil(fixture.service.criticalSessionFailure)
+        let pending = try fixture.messages.loadSnapshot()
+        XCTAssertEqual(pending.pendingPeerCryptoDeletions, [fixture.bob.id])
+        XCTAssertEqual(pending.pendingMessageCryptoDeletions, [MessageCryptoDeletion(messageID: message.id, peerID: fixture.bob.id)])
+        XCTAssertFalse(fixture.service.prepareUserSession())
+        fixture.peers.failSaves = false
+        XCTAssertTrue(fixture.service.prepareUserSession())
+        XCTAssertTrue(fixture.peers.persisted.isEmpty)
+        XCTAssertTrue(fixture.service.trustedPeers.isEmpty)
+        XCTAssertTrue(try fixture.messages.loadSnapshot().pendingPeerCryptoDeletions.isEmpty)
+        XCTAssertTrue(try fixture.messages.loadSnapshot().pendingMessageCryptoDeletions.isEmpty)
+        XCTAssertNil(fixture.drafts.values[chat.id])
+        XCTAssertNil(fixture.service.criticalSessionFailure)
+    }
+
+    func testRestartCompletesJournaledCiphertextDeletionBeforeOpeningSession() throws {
+        struct CachedPacket: Decodable { let messageID: UUID }
+        struct CachedState: Decodable { let outbound: [String: CachedPacket] }
+        let fixture = try Fixture()
+        let messageID = UUID()
+        let payload = TransportMessagePayload(version: 3, kind: .message, messageID: messageID,
+            conversationID: UUID(), senderID: fixture.alice.id, recipientID: fixture.bob.id,
+            body: "deleted before process stopped", createdAt: Date(), deliveredMessageID: nil)
+        _ = try fixture.aliceOlm.packet(to: fixture.bobOlm, payload: payload)
+        let before = try DateCoding.makeDecoder().decode(CachedState.self, from: XCTUnwrap(fixture.aliceOlm.storage.data))
+        XCTAssertEqual(Set(before.outbound.values.map(\.messageID)), [messageID])
+        var snapshot = try fixture.messages.loadSnapshot()
+        snapshot.pendingMessageCryptoDeletions.insert(MessageCryptoDeletion(messageID: messageID, peerID: fixture.bob.id))
+        try fixture.messages.saveSnapshot(snapshot)
+        fixture.service.suspendSensitiveState()
+        XCTAssertTrue(fixture.service.prepareUserSession())
+        let after = try DateCoding.makeDecoder().decode(CachedState.self, from: XCTUnwrap(fixture.aliceOlm.storage.data))
+        XCTAssertTrue(after.outbound.isEmpty)
+        XCTAssertTrue(try fixture.messages.loadSnapshot().pendingMessageCryptoDeletions.isEmpty)
+        XCTAssertTrue(fixture.service.conversations.isEmpty)
+    }
+
+    func testDurableEnqueueReturnsBeforeNetworkAndCallerCancellationDoesNotOwnDelivery() async throws {
+        let fixture = try Fixture()
+        let chat = try XCTUnwrap(fixture.service.createConversation(title: "Bob", peerID: fixture.bob.id))
+        fixture.transport.suspendFirstClaim = true
+        let caller = Task { await fixture.service.sendMessage(conversationID: chat, body: "navigation-safe") }
+        defer {
+            fixture.transport.claimBarrier?.resume()
+            fixture.transport.claimBarrier = nil
+            fixture.service.endUserSession()
+        }
+        try await waitUntil { fixture.transport.claimBarrier != nil }
+        XCTAssertEqual(fixture.messages.persisted.first?.messages.first?.body, "navigation-safe")
+        XCTAssertTrue(fixture.transport.sentPackets.isEmpty)
+        caller.cancel()
+        fixture.transport.claimBarrier?.resume()
+        fixture.transport.claimBarrier = nil
+        let callerAccepted = await caller.value
+        XCTAssertFalse(callerAccepted, "The cancelled caller cannot update its stale view")
+        XCTAssertEqual(fixture.transport.sentPackets.count, 1, "A navigation task must not cancel service-owned delivery")
+        XCTAssertEqual(fixture.service.conversations.first?.messages.first?.status, .sentToRelay)
+    }
+
+    func testEnqueueAcceptsSecondMessageWhileFirstNetworkAttemptIsSuspended() async throws {
+        let fixture = try Fixture()
+        let chat = try XCTUnwrap(fixture.service.createConversation(title: "Bob", peerID: fixture.bob.id))
+        fixture.transport.suspendFirstClaim = true
+        defer {
+            fixture.transport.claimBarrier?.resume()
+            fixture.transport.claimBarrier = nil
+            fixture.service.endUserSession()
+        }
+        XCTAssertTrue(fixture.service.enqueueMessage(conversationID: chat, body: "first"))
+        XCTAssertEqual(fixture.messages.persisted.first?.messages.count, 1)
+        XCTAssertTrue(fixture.transport.sentPackets.isEmpty)
+        try await waitUntil { fixture.transport.claimBarrier != nil }
+        XCTAssertTrue(fixture.service.enqueueMessage(conversationID: chat, body: "second"))
+        XCTAssertEqual(fixture.messages.persisted.first?.messages.count, 2)
+        fixture.transport.claimBarrier?.resume()
+        fixture.transport.claimBarrier = nil
+        try await waitUntil(timeout: 4) {
+            fixture.service.conversations.first?.messages.allSatisfy { $0.status == .sentToRelay } == true
+        }
+        XCTAssertEqual(fixture.transport.sentPackets.count, 2)
+    }
+
+    func testDeletingQueuedMessageCancelsItsServiceOwnedAttempt() async throws {
+        let fixture = try Fixture()
+        let chat = try XCTUnwrap(fixture.service.createConversation(title: "Bob", peerID: fixture.bob.id))
+        fixture.transport.suspendFirstClaim = true
+        let caller = Task { await fixture.service.sendMessage(conversationID: chat, body: "deleted before network delivery") }
+        defer {
+            fixture.transport.claimBarrier?.resume()
+            fixture.transport.claimBarrier = nil
+            fixture.service.endUserSession()
+        }
+        try await waitUntil { fixture.transport.claimBarrier != nil }
+        let message = try XCTUnwrap(fixture.service.conversations.first?.messages.first)
+        fixture.service.deleteMessage(messageID: message.id, conversationID: chat)
+        fixture.transport.claimBarrier?.resume()
+        fixture.transport.claimBarrier = nil
+        _ = await caller.value
+        XCTAssertTrue(fixture.transport.sentPackets.isEmpty)
+        XCTAssertTrue(fixture.messages.persisted.first?.messages.isEmpty == true)
+    }
+
+    func testDeletedIncomingMessageDoesNotReturnAfterReceiptFailureAndStoreReload() async throws {
+        let fixture = try Fixture()
+        let packet = try fixture.packet(body: "delete while receipt is pending")
+        fixture.transport.inbox = [packet]
+        fixture.transport.sendFailure = PrivateChatError.relayConnectionLost
+        await fixture.service.syncRelayInbox()
+        let chat = try XCTUnwrap(fixture.service.conversations.first)
+        let message = try XCTUnwrap(chat.messages.first)
+        fixture.service.deleteMessage(messageID: message.id, conversationID: chat.id)
+        XCTAssertEqual(try fixture.messages.loadSnapshot().deletionTombstones.count, 1)
+        XCTAssertTrue(fixture.service.load(), "Reload must retain the durable deletion decision")
+        fixture.transport.sendFailure = nil
+        fixture.service.resetRelayConnectivityBackoff()
+        await fixture.service.syncRelayInbox()
+        XCTAssertEqual(fixture.service.conversations.flatMap(\.messages).count, 0)
+        XCTAssertEqual(fixture.transport.deletedIDs, [packet.id])
+    }
+
+    func testDeletedConversationDoesNotReturnAfterPendingReceiptRetry() async throws {
+        let fixture = try Fixture()
+        let packet = try fixture.packet(body: "delete entire chat")
+        fixture.transport.inbox = [packet]
+        fixture.transport.sendFailure = PrivateChatError.relayConnectionLost
+        await fixture.service.syncRelayInbox()
+        let chat = try XCTUnwrap(fixture.service.conversations.first)
+        fixture.service.deleteConversation(id: chat.id)
+        XCTAssertTrue(fixture.service.load())
+        fixture.transport.sendFailure = nil
+        fixture.service.resetRelayConnectivityBackoff()
+        await fixture.service.syncRelayInbox()
+        XCTAssertTrue(fixture.service.conversations.isEmpty)
+        XCTAssertEqual(fixture.transport.deletedIDs, [packet.id])
+    }
+
+    func testFailedDeletionDoesNotPersistTombstoneOrDiscardVisibleHistory() async throws {
+        let fixture = try Fixture()
+        fixture.transport.inbox = [try fixture.packet(body: "must remain if local delete fails")]
+        fixture.transport.sendFailure = PrivateChatError.relayConnectionLost
+        await fixture.service.syncRelayInbox()
+        let chat = try XCTUnwrap(fixture.service.conversations.first)
+        let message = try XCTUnwrap(chat.messages.first)
+        fixture.messages.failSaves = true
+        fixture.service.deleteMessage(messageID: message.id, conversationID: chat.id)
+        XCTAssertEqual(fixture.service.conversations.first?.messages.first?.id, message.id)
+        XCTAssertTrue(try fixture.messages.loadSnapshot().deletionTombstones.isEmpty)
+    }
+
+    func testStagedDraftIsFlushedBeforeLockAndLatestValueWins() throws {
+        let fixture = try Fixture()
+        let chat = try XCTUnwrap(fixture.service.createConversation(title: "Notes", peerID: nil))
+        let revision = try XCTUnwrap(fixture.service.draftRevision(conversationID: chat))
+        XCTAssertTrue(fixture.service.stageDraft("fir", conversationID: chat, expectedRevision: revision))
+        XCTAssertTrue(fixture.service.stageDraft("first complete line", conversationID: chat, expectedRevision: revision))
+        XCTAssertEqual(fixture.drafts.saveCount, 0, "Typing stages synchronously but does not rewrite on every key")
+        fixture.service.suspendSensitiveState()
+        XCTAssertEqual(fixture.drafts.values[chat], "first complete line")
+        XCTAssertEqual(fixture.drafts.saveCount, 1)
+        XCTAssertTrue(fixture.service.conversations.isEmpty)
+        XCTAssertTrue(fixture.service.prepareUserSession())
+        XCTAssertEqual(fixture.service.loadDraft(conversationID: chat, legacyUserDefaultsValue: nil), "first complete line")
+    }
+
+    func testFailedDraftFlushKeepsRecoveryStateAndCannotUnlockUntilWriteSucceeds() throws {
+        let fixture = try Fixture()
+        let chat = try XCTUnwrap(fixture.service.createConversation(title: "Notes", peerID: nil))
+        let revision = try XCTUnwrap(fixture.service.draftRevision(conversationID: chat))
+        XCTAssertTrue(fixture.service.stageDraft("must survive failed disk write", conversationID: chat, expectedRevision: revision))
+        fixture.drafts.failWrites = true
+        fixture.service.suspendSensitiveState()
+        XCTAssertNotNil(fixture.service.criticalSessionFailure)
+        XCTAssertNil(fixture.service.currentUserSessionID)
+        XCTAssertFalse(fixture.service.prepareUserSession())
+        fixture.drafts.failWrites = false
+        XCTAssertTrue(fixture.service.prepareUserSession())
+        XCTAssertEqual(fixture.drafts.values[chat], "must survive failed disk write")
+    }
+
+    func testHistoryClearInvalidatesDelayedDraftAndLegacyMigration() throws {
+        let fixture = try Fixture()
+        let chat = try XCTUnwrap(fixture.service.createConversation(title: "Notes", peerID: nil))
+        let revision = try XCTUnwrap(fixture.service.draftRevision(conversationID: chat))
+        let legacyKey = "PrivateChat.Draft.\(chat.uuidString)"
+        UserDefaults.standard.set("legacy fixture", forKey: legacyKey)
+        defer { UserDefaults.standard.removeObject(forKey: legacyKey) }
+        XCTAssertTrue(fixture.service.stageDraft("private stale draft", conversationID: chat, expectedRevision: revision))
+        fixture.service.clearConversationMessages(id: chat)
+        XCTAssertNil(UserDefaults.standard.string(forKey: legacyKey))
+        XCTAssertFalse(fixture.service.saveDraft("late callback", conversationID: chat, expectedRevision: revision))
+        XCTAssertFalse(fixture.service.stageDraft("late callback", conversationID: chat, expectedRevision: revision))
+        XCTAssertTrue(fixture.service.flushPendingDrafts())
+        XCTAssertNil(fixture.drafts.values[chat])
+        XCTAssertTrue(fixture.service.load())
+        XCTAssertEqual(fixture.service.loadDraft(conversationID: chat, legacyUserDefaultsValue: "old plaintext draft"), "")
+    }
+
+    func testPendingDraftDeletionIsHiddenAndRetriedAfterFailure() throws {
+        let fixture = try Fixture()
+        let chat = try XCTUnwrap(fixture.service.createConversation(title: "Notes", peerID: nil))
+        XCTAssertTrue(fixture.service.saveDraft("old secret draft", conversationID: chat))
+        fixture.drafts.failWrites = true
+        fixture.service.clearConversationMessages(id: chat)
+        XCTAssertTrue(try fixture.messages.loadSnapshot().pendingDraftDeletions.contains(chat))
+        XCTAssertEqual(fixture.service.loadDraft(conversationID: chat, legacyUserDefaultsValue: "legacy"), "")
+        XCTAssertTrue(fixture.service.load())
+        XCTAssertEqual(fixture.service.loadDraft(conversationID: chat, legacyUserDefaultsValue: "legacy"), "")
+        fixture.drafts.failWrites = false
+        XCTAssertEqual(fixture.service.loadDraft(conversationID: chat, legacyUserDefaultsValue: "legacy"), "")
+        XCTAssertNil(fixture.drafts.values[chat])
+        XCTAssertTrue(try fixture.messages.loadSnapshot().pendingDraftDeletions.isEmpty)
+    }
+
+    func testConversationPeerAndRetentionDeletionCleanOwnedDrafts() throws {
+        let fixture = try Fixture(oldMessage: true, outgoingMessage: true)
+        let oldChat = try XCTUnwrap(fixture.service.conversations.first?.id)
+        XCTAssertTrue(fixture.service.saveDraft("old draft", conversationID: oldChat))
+        fixture.service.purgeExpiredLocalMessages()
+        XCTAssertNil(fixture.drafts.values[oldChat])
+        XCTAssertFalse(fixture.service.saveDraft("resurrect", conversationID: oldChat))
+        let peerChat = try XCTUnwrap(fixture.service.createConversation(title: "Bob", peerID: fixture.bob.id))
+        XCTAssertTrue(fixture.service.saveDraft("peer draft", conversationID: peerChat))
+        fixture.service.deletePeer(id: fixture.bob.id)
+        XCTAssertNil(fixture.drafts.values[peerChat])
+        XCTAssertFalse(fixture.service.saveDraft("resurrect", conversationID: peerChat))
+    }
+
+    func testAttachmentCaptionWireOverflowIsRejectedBeforeLocalFileOrQueueMutation() throws {
+        let fixture = try Fixture()
+        let chat = try XCTUnwrap(fixture.service.createConversation(title: "Bob", peerID: fixture.bob.id))
+        XCTAssertFalse(fixture.service.enqueueAttachment(
+            conversationID: chat, body: String(repeating: "a", count: ConversationService.maximumMessageBodyBytes),
+            data: Data(repeating: 1, count: 65_536), kind: .document, fileName: "caption.bin", mimeType: "application/octet-stream"
+        ))
+        XCTAssertTrue(fixture.attachments.data.isEmpty)
+        XCTAssertTrue(fixture.messages.persisted.first?.messages.isEmpty == true)
+        XCTAssertTrue(fixture.transport.sentPackets.isEmpty)
+        XCTAssertTrue(fixture.service.lastErrorMessage?.contains("Begleitnachricht") == true)
+    }
+
+    func testOnlyVisibleMessageIDsAreMarkedReadAndFailureRollsBack() async throws {
+        let fixture = try Fixture()
+        fixture.transport.inbox = [try fixture.packet(body: "first"), try fixture.packet(body: "second")]
+        await fixture.service.syncRelayInbox()
+        let chat = try XCTUnwrap(fixture.service.conversations.first)
+        let visible = try XCTUnwrap(chat.messages.first?.id)
+        fixture.messages.failSaves = true
+        fixture.service.markMessagesRead(ids: [visible], conversationID: chat.id)
+        XCTAssertEqual(fixture.service.unreadCount(for: chat.id), 2)
+        fixture.messages.failSaves = false
+        fixture.service.markMessagesRead(ids: [visible], conversationID: chat.id)
+        XCTAssertEqual(fixture.service.unreadCount(for: chat.id), 1)
+        XCTAssertNotNil(fixture.messages.persisted.first?.messages.first?.readAt)
+        XCTAssertNil(fixture.messages.persisted.first?.messages.last?.readAt)
+    }
+
     @MainActor
     private final class Fixture {
         let alice: LocalIdentity
@@ -440,6 +706,7 @@ final class UserSessionPrivacyTests: XCTestCase {
         let messages: SessionMessageStore
         let peers: SessionPeerStore
         let attachments: SessionAttachmentStore
+        let drafts: SessionDraftStore
         let transport: SessionTransport
         let service: ConversationService
 
@@ -479,10 +746,11 @@ final class UserSessionPrivacyTests: XCTestCase {
                 if let attachment { try localAttachments.saveAttachment(id: attachment.id, data: Data([1, 2, 3, 4])) }
             }
             let localMessages = SessionMessageStore(seed: seed)
+            let localDrafts = SessionDraftStore()
             var state = AppSecurityState.secureDefault
             state.transportMode = .relayAllowed
             state.relayConfiguration = RelayConfiguration(isEnabled: true, baseURLString: SecureChatProductionProfile.relayBaseURLString, registrationToken: nil)
-            let localService = ConversationService(localIdentity: localAlice, messageStore: localMessages, draftStore: MockDraftStore(), peerTrustStore: localPeers,
+            let localService = ConversationService(localIdentity: localAlice, messageStore: localMessages, draftStore: localDrafts, peerTrustStore: localPeers,
                                           settingsStore: MockSecuritySettingsStore(seed: state), relayPacketLedgerStore: MockRelayPacketLedgerStore(),
                                           identityManager: MockIdentityManager(localIdentity: localAlice), crypto: crypto,
                                           transportCoordinator: localTransport, attachmentStore: localAttachments, forwardSecretStore: localAliceOlm.storage)
@@ -493,6 +761,7 @@ final class UserSessionPrivacyTests: XCTestCase {
             messages = localMessages
             peers = localPeers
             attachments = localAttachments
+            drafts = localDrafts
             transport = localTransport
             service = localService
             XCTAssertTrue(service.load())
@@ -500,7 +769,15 @@ final class UserSessionPrivacyTests: XCTestCase {
 
         func packet(kind: TransportPayloadKind = .message, body: String?, deliveredMessageID: UUID? = nil) throws -> OutboundTransportPacket {
             let now = Date()
-            let payload = TransportMessagePayload(version: 3, kind: kind, messageID: UUID(), conversationID: UUID(),
+            if kind == .deliveryReceipt, let messageID = deliveredMessageID {
+                let original = TransportMessagePayload(version: 3, kind: .message, messageID: messageID,
+                    conversationID: UUID(), senderID: alice.id, recipientID: bob.id,
+                    body: "authenticated original", createdAt: now, deliveredMessageID: nil)
+                let packet = try aliceOlm.packet(to: bobOlm, payload: original)
+                _ = try bobOlm.crypto.receive(packet, peer: bobOlm.trustedPeer(alice))
+                XCTAssertTrue(service.load())
+            }
+            let payload = TransportMessagePayload(version: 3, kind: kind, messageID: deliveredMessageID ?? UUID(), conversationID: UUID(),
                 senderID: bob.id, recipientID: alice.id, body: body, createdAt: now, deliveredMessageID: deliveredMessageID)
             return try bobOlm.packet(to: aliceOlm, payload: payload)
 
@@ -518,7 +795,17 @@ private final class UnexpectedAutoSyncBiometricGate: BiometricGating {
 private final class SessionMessageStore: MessageStoring {
     var persisted: [StoredConversation]
     var failSaves = false
+    private var snapshot = MessageStoreSnapshot()
     init(seed: [StoredConversation]) { persisted = seed }
+    func loadSnapshot() throws -> MessageStoreSnapshot {
+        var result = snapshot
+        result.conversations = persisted
+        return result
+    }
+    func saveSnapshot(_ snapshot: MessageStoreSnapshot) throws {
+        try save(snapshot.conversations)
+        self.snapshot = snapshot
+    }
     func load() throws -> [StoredConversation] { persisted }
     func save(_ conversations: [StoredConversation]) throws {
         if failSaves { throw PrivateChatError.persistenceFailed("Synthetic disk failure") }
@@ -636,5 +923,28 @@ private final class SessionTransport: TransportCoordinating {
     func enrollLocalPeer(_ identity: LocalIdentity, relayConfiguration: RelayConfiguration) async throws -> RelayEnrollmentResponse {
         enrollmentCount += 1; await Task.yield(); onEnroll?()
         return RelayEnrollmentResponse(peerID: identity.id, registeredAt: 0, registrySize: 1)
+    }
+}
+
+@MainActor
+private final class SessionDraftStore: DraftStoring {
+    var values: [UUID: String] = [:]
+    var failWrites = false
+    var saveCount = 0
+    func loadDraft(conversationID: UUID) throws -> String? { values[conversationID] }
+    func saveDraft(_ draft: String, conversationID: UUID) throws {
+        guard !failWrites else { throw PrivateChatError.persistenceFailed("Synthetic draft write failure") }
+        saveCount += 1
+        values[conversationID] = draft
+    }
+    func deleteDraft(conversationID: UUID) throws {
+        guard !failWrites else { throw PrivateChatError.persistenceFailed("Synthetic draft delete failure") }
+        values.removeValue(forKey: conversationID)
+    }
+    func migrateLegacyDraftIfNeeded(conversationID: UUID, legacyValue: String?) throws -> String? {
+        if let value = values[conversationID] { return value }
+        guard let legacyValue else { return nil }
+        try saveDraft(legacyValue, conversationID: conversationID)
+        return legacyValue
     }
 }

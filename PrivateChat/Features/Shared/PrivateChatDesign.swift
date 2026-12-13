@@ -9,34 +9,49 @@ enum SecureChatDesign {
     /// active states, encryption indicators, and the E2E badge.
     /// Calibrated for legibility on dark backgrounds (WCAG AA on
     /// #0B1220 at the 600 weight).
-    static let brandCyan: Color = Color(red: 0.62, green: 0.91, blue: 0.80)
-    static let brandCyanDeep: Color = Color(red: 0.35, green: 0.76, blue: 0.65)
+    static let brandCyan = adaptive(light: 0x17664F, dark: 0x9EE8CC)
+    static let brandCyanDeep = adaptive(light: 0x14523F, dark: 0x59C2A6)
 
     /// Secondary accent: deep purple. Used for highlights, paired
     /// with the cyan in gradients and on the Onboarding hero.
-    static let brandPurple: Color = Color(red: 0.79, green: 0.69, blue: 0.51)
-    static let brandPurpleSoft: Color = Color(red: 0.83, green: 0.93, blue: 0.85)
+    static let brandPurple = adaptive(light: 0x745B2E, dark: 0xC9B083)
+    static let brandPurpleSoft = adaptive(light: 0x236A50, dark: 0xD4EDDA)
 
     /// Semantic states. Tints are pulled to the cyan/purple family
     /// for consistency with the brand, not the default iOS greens
     /// and oranges.
-    static let success: Color = Color(red: 0.13, green: 0.83, blue: 0.55)        // close to brand
-    static let warning: Color = Color(red: 0.96, green: 0.62, blue: 0.20)        // amber
-    static let danger: Color = Color(red: 0.97, green: 0.30, blue: 0.42)         // coral
+    static let success = adaptive(light: 0x146543, dark: 0x21D48C)
+    static let warning = adaptive(light: 0x865000, dark: 0xF59E33)
+    static let danger = adaptive(light: 0xB42240, dark: 0xF74D6B)
 
     // MARK: - Surfaces (dark-first)
 
     /// Page background base. Slightly off-black so the gradient
     /// highlights have somewhere to glow into.
-    static let canvasBase: Color = Color(red: 0.04, green: 0.08, blue: 0.10)
-    static let canvasElevated: Color = Color(red: 0.07, green: 0.13, blue: 0.15)
-    static let canvasHigh: Color = Color(red: 0.10, green: 0.18, blue: 0.20)
+    static let canvasBase = adaptive(light: 0xF8FAF7, dark: 0x0A141A)
+    static let canvasElevated = adaptive(light: 0xFFFFFF, dark: 0x122126)
+    static let canvasHigh = adaptive(light: 0xE7F0EA, dark: 0x1A2E33)
 
     // MARK: - Foregrounds
 
-    static let textPrimary: Color = Color(red: 0.96, green: 0.96, blue: 0.90)
-    static let textSecondary: Color = Color(red: 0.66, green: 0.74, blue: 0.72)
-    static let textTertiary: Color = Color(red: 0.53, green: 0.64, blue: 0.61)
+    static let textPrimary = adaptive(light: 0x132A25, dark: 0xF5F5E6)
+    static let textSecondary = adaptive(light: 0x49615A, dark: 0xA8BDB8)
+    static let textTertiary = adaptive(light: 0x536D64, dark: 0x87A39C)
+    static let cardShadow = Color(uiColor: UIColor { traits in
+        UIColor.black.withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.30 : 0.06)
+    })
+
+    private static func adaptive(light: UInt32, dark: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in
+            let value = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(
+                red: CGFloat((value >> 16) & 0xFF) / 255,
+                green: CGFloat((value >> 8) & 0xFF) / 255,
+                blue: CGFloat(value & 0xFF) / 255,
+                alpha: 1
+            )
+        })
+    }
 
     // MARK: - Geometry
 
@@ -83,7 +98,7 @@ enum SecureChatDesign {
     }
 
     static var subtleBorder: Color {
-        Color.white.opacity(0.08)
+        textPrimary.opacity(0.10)
     }
 
     /// Brand-tinted border. Used on highlighted cards.
@@ -167,7 +182,7 @@ struct SecureChatGlassCard: ViewModifier {
                     )
             }
             .shadow(
-                color: highlighted ? SecureChatDesign.brandCyan.opacity(0.12) : Color.black.opacity(0.35),
+                color: highlighted ? SecureChatDesign.brandCyan.opacity(0.10) : SecureChatDesign.cardShadow,
                 radius: highlighted ? 22 : 12,
                 x: 0,
                 y: highlighted ? 12 : 6
