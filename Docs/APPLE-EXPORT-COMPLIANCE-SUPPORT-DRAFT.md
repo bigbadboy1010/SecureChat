@@ -1,6 +1,6 @@
 # Apple-Supportanfrage: PrivateRoom-Verschlüsselungsprüfung
 
-Stand: **13. Dezember 2026**. **Vollständig vorbereitet, nicht gesendet.** Der Eigentümer hat Entwicklung und TestFlight-Lieferung autorisiert; für die nachstehende Nachricht an Apple Developer Support wird noch seine ausdrückliche Zustimmung benötigt. Es wurde kein Supportfall eröffnet und keine Antwort von Apple behauptet.
+Stand: **13. Dezember 2026**. **Nach ausdrücklicher Eigentümerfreigabe gesendet; Eingang von Apple bestätigt.** Der vorbereitete Nachrichtentext und die Formularfelder wurden unverändert übermittelt. Apple zeigt die Bestätigung **Thanks for contacting us**, eine neue Fallnummer und den Hinweis auf eine Antwort per E-Mail. Die Fallnummer bleibt im privaten Chat und bei Apple; sie wird nicht im öffentlichen Repository veröffentlicht. Eine fachliche Antwort oder Verschlüsselungsfreigabe liegt damit noch nicht vor.
 
 ## Empfänger und Grundlage
 
@@ -44,9 +44,9 @@ Please let us know which additional information you need. We can provide the rel
 Thank you,
 Francois
 
-## Vollständig vorbereitete Formularfelder
+## Tatsächlich gesendete Formularfelder
 
-Das authentifizierte Apple-Supportformular ist ausgefüllt und für die Fortsetzung erhalten. **Send message wurde nicht betätigt.** Name und Apple-Account stammen aus den vorhandenen schreibgeschützten Accountfeldern; die Accountadresse wird hier nicht veröffentlicht. Das Formular besitzt kein eigenes Betrefffeld; der oben dokumentierte Betreff dient der Zuordnung des Entwurfs.
+Das authentifizierte Apple-Supportformular wurde nach Freigabe mit **Send message** abgesendet. Anschließend wechselte Apple zur Bestätigungsseite und zeigte eine neue Fallnummer; der Versand wurde nicht wiederholt. Name und Apple-Account stammen aus den vorhandenen schreibgeschützten Accountfeldern; die Accountadresse wird hier nicht veröffentlicht. Das Formular besitzt kein eigenes Betrefffeld; der oben dokumentierte Betreff dient der Zuordnung dieses Protokolls.
 
 | Feld | Eingetragener Wert |
 |---|---|
@@ -62,8 +62,10 @@ Das authentifizierte Apple-Supportformular ist ausgefüllt und für die Fortsetz
 4. After the package/SPI analysis, Xcode reports Invalid Export Compliance Code and exits with code 70.
 5. In the subsequent App Store Connect check, build 20 was not shown in the latest Build Uploads/TestFlight list. Build 18 remains Testing.
 
-## Veröffentlichung und Fortsetzung
+## Versandnachweis und Fortsetzung
 
-Dieser Entwurf enthält keine private ANSSI-Referenznummer, kein Zertifikatmaterial, keinen Apple-Request-Identifier und keine Zugangsdaten. Die eigentliche Unterlage und vollständige lokale Logs werden nicht öffentlich angehängt. Eine spätere Zusatzübermittlung wird auf die konkret benötigten Informationen begrenzt.
+Der [separate Versandbeleg](evidence/testflight-apple-support-submission-2026-12-13.json) hält Freigabe, App, Kategorie und die beobachtete Apple-Bestätigung fest; er wurde am 13.12.2026 um **19:45 Uhr Europe/Vienna** protokolliert. Der frühere rsync-/Apple-Statusbeleg bleibt als Beobachtung vor dem Versand unverändert. Der Dateiname dieses Dokuments bleibt zur Erhaltung bestehender Links bestehen.
 
-Die Zustimmung zum Versand dieses Textes wäre keine Zustimmung zur Änderung der Verschlüsselungseinstufung. Ein von Apple genehmigter Code wird erst nach eindeutiger Zuordnung in einen regulär geprüften neuen Quellkandidaten aufgenommen. Der vorhandene `uncertain`-State und die signierten Artefakte bleiben bis zur belegten Klärung erhalten.
+Diese Anfrage enthält keine private ANSSI-Referenznummer, kein Zertifikatmaterial, keinen Apple-Request-Identifier und keine Zugangsdaten. Die eigentliche Unterlage und vollständige lokale Logs werden nicht öffentlich angehängt. Eine spätere Zusatzübermittlung wird auf die konkret benötigten Informationen begrenzt.
+
+Die erteilte Zustimmung gilt für den Versand dieses Textes. Die Verschlüsselungseinstufung wurde dabei nicht geändert. Ein von Apple genehmigter Code wird erst nach eindeutiger Zuordnung in einen regulär geprüften neuen Quellkandidaten aufgenommen. Der vorhandene `uncertain`-State und die signierten Artefakte bleiben bis zur belegten Klärung erhalten. Die laufende Nachverfolgung prüft die Antwort beziehungsweise einen geänderten Dokumentstatus; es wird kein zweiter identischer Supportfall angelegt.
