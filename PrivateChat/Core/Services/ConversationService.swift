@@ -163,6 +163,7 @@ final class ConversationService: ObservableObject {
     private var discardedLegacyDraftIDs: Set<UUID> = []
     private var pendingMessageCryptoDeletions: Set<MessageCryptoDeletion> = []
     private var pendingPeerCryptoDeletions: Set<String> = []
+    private var pendingAttachmentDeletions: Set<UUID> = []
     private var draftRevisions: [UUID: UUID] = [:]
     private struct StagedDraft {
         let value: String
@@ -199,6 +200,7 @@ final class ConversationService: ObservableObject {
                 guard flushPendingDrafts() else { return false }
                 guard completePendingCryptoDeletions() else { return false }
                 completePendingDraftDeletions()
+                completePendingAttachmentDeletions()
                 criticalSessionFailure = nil
             } catch {
                 lastErrorMessage = "Sicherheitszustand konnte nicht dauerhaft gespeichert werden. " + error.localizedDescription
@@ -279,6 +281,7 @@ final class ConversationService: ObservableObject {
         discardedLegacyDraftIDs = []
         pendingMessageCryptoDeletions = []
         pendingPeerCryptoDeletions = []
+        pendingAttachmentDeletions = []
         draftRevisions = [:]
         stagedDrafts = [:]
         lastImportedPeerID = nil
@@ -398,6 +401,7 @@ final class ConversationService: ObservableObject {
             discardedLegacyDraftIDs = snapshot.discardedLegacyDraftIDs
             pendingMessageCryptoDeletions = snapshot.pendingMessageCryptoDeletions
             pendingPeerCryptoDeletions = snapshot.pendingPeerCryptoDeletions
+            pendingAttachmentDeletions = snapshot.pendingAttachmentDeletions
             draftRevisions = Dictionary(conversations.map { ($0.id, UUID()) }, uniquingKeysWith: { first, _ in first })
             guard resetInterruptedOutgoingMessages() else { return false }
             trustedPeers = try peerTrustStore.loadPeers()
@@ -412,6 +416,7 @@ final class ConversationService: ObservableObject {
             isSensitiveStateLoaded = true
             guard completePendingCryptoDeletions() else { return false }
             completePendingDraftDeletions()
+            completePendingAttachmentDeletions()
             return true
         } catch {
             lastErrorMessage = error.localizedDescription
@@ -797,14 +802,14 @@ final class ConversationService: ObservableObject {
     func deleteConversation(id: UUID) {
         guard authorizeUserAction(), let removedConversation = conversations.first(where: { $0.id == id }) else { return }
         let previous = messageSnapshot()
-        recordDeletionTombstones(for: removedConversation.messages)
+        recordDeletionIntents(for: removedConversation.messages)
         pendingDraftDeletions.insert(id)
         discardedLegacyDraftIDs.insert(id)
         conversations.removeAll { $0.id == id }
         guard commitDeletionMutation(previous: previous) else { return }
         cancelAndDiscardOutgoingMessages(removedConversation.messages)
         finishDraftReset(conversationID: id)
-        reclaimUnreferencedAttachments(removedConversation.messages.compactMap(\.attachment))
+        completePendingAttachmentDeletions()
     }
 
     func toggleConversationPinned(id: UUID) {
@@ -844,7 +849,7 @@ final class ConversationService: ObservableObject {
         guard authorizeUserAction(), let index = conversations.firstIndex(where: { $0.id == id }) else { return }
         let previous = messageSnapshot()
         let removed = conversations[index].messages
-        recordDeletionTombstones(for: removed)
+        recordDeletionIntents(for: removed)
         pendingDraftDeletions.insert(id)
         discardedLegacyDraftIDs.insert(id)
         conversations[index].messages.removeAll()
@@ -853,7 +858,7 @@ final class ConversationService: ObservableObject {
         guard commitDeletionMutation(previous: previous) else { return }
         cancelAndDiscardOutgoingMessages(removed)
         finishDraftReset(conversationID: id)
-        reclaimUnreferencedAttachments(removed.compactMap(\.attachment))
+        completePendingAttachmentDeletions()
     }
 
     func markMessagesRead(ids: Set<UUID>, conversationID: UUID) {
@@ -931,13 +936,13 @@ final class ConversationService: ObservableObject {
         let previous = messageSnapshot()
         let removed = conversations[index].messages.filter { $0.id == messageID }
         guard !removed.isEmpty else { return }
-        recordDeletionTombstones(for: removed)
+        recordDeletionIntents(for: removed)
         conversations[index].messages.removeAll { $0.id == messageID }
         conversations[index].conversation.updatedAt = conversations[index].messages.last?.createdAt ?? Date()
         sortConversations()
         guard commitDeletionMutation(previous: previous) else { return }
         cancelAndDiscardOutgoingMessages(removed)
-        reclaimUnreferencedAttachments(removed.compactMap(\.attachment))
+        completePendingAttachmentDeletions()
     }
 
     func toggleMessageStarred(messageID: UUID, conversationID: UUID) {
@@ -1289,7 +1294,7 @@ final class ConversationService: ObservableObject {
             conversations[index].messages.removeAll { $0.createdAt < cutoff }
             conversations[index].conversation.updatedAt = conversations[index].messages.last?.createdAt ?? conversations[index].conversation.updatedAt
         }
-        recordDeletionTombstones(for: removed)
+        recordDeletionIntents(for: removed)
         let removedConversationIDs = Set(conversations.filter { $0.messages.isEmpty && $0.conversation.createdAt < cutoff }.map(\.id))
         conversations.removeAll { removedConversationIDs.contains($0.id) }
         pendingDraftDeletions.formUnion(removedConversationIDs)
@@ -1302,7 +1307,7 @@ final class ConversationService: ObservableObject {
             stagedDrafts.removeValue(forKey: id)
         }
         completePendingDraftDeletions()
-        reclaimUnreferencedAttachments(removed.compactMap(\.attachment))
+        completePendingAttachmentDeletions()
         lastLocalRetentionSummary = LocalRetentionSummary(deletedMessages: removed.count, deletedConversations: removedConversationIDs.count, completedAt: Date())
         lastTransportDiagnosticMessage = "Lokale Bereinigung abgeschlossen: \(removed.count) Nachricht(en), \(removedConversationIDs.count) leere Chat(s) gelöscht."
     }
@@ -1465,7 +1470,7 @@ final class ConversationService: ObservableObject {
         let removedConversations = conversations.filter { $0.conversation.peerID == id }
         let removedMessages = removedConversations.flatMap(\.messages)
         let removedIDs = Set(removedConversations.map(\.id))
-        recordDeletionTombstones(for: removedMessages)
+        recordDeletionIntents(for: removedMessages)
         pendingPeerCryptoDeletions.insert(id)
         pendingDraftDeletions.formUnion(removedIDs)
         discardedLegacyDraftIDs.formUnion(removedIDs)
@@ -1480,7 +1485,7 @@ final class ConversationService: ObservableObject {
         }
         guard completePendingCryptoDeletions() else { return }
         completePendingDraftDeletions()
-        reclaimUnreferencedAttachments(removedMessages.compactMap(\.attachment))
+        completePendingAttachmentDeletions()
         revokeExperimentalRatchetState(peerID: id)
         requestRecipientConsentRefresh()
     }
@@ -1807,6 +1812,29 @@ final class ConversationService: ObservableObject {
 
         do {
             try await synchronizeRecipientConsent(sessionID: sessionID)
+            try ensureUserSession(sessionID)
+            var acknowledgedCount = 0
+            var acknowledgementFailureCount = 0
+            // A successful relay DELETE can lose its response during lock or
+            // termination. Resume the durable decision before fetching: that
+            // original packet may no longer be present in the inbox.
+            for packetID in try forwardSecrets.pendingAcknowledgementIDs() {
+                do {
+                    try await acknowledgeRelayPacket(packetID: packetID, sessionID: sessionID)
+                    acknowledgedCount += 1
+                } catch {
+                    guard isCurrentUserSession(sessionID) else { return }
+                    acknowledgementFailureCount += 1
+                    registerRelayFailure(error, showUserFacingError: showDisabledError, context: "Relay-Bestätigung fortsetzen")
+                    lastRelaySyncSummary = RelayInboxSyncSummary(
+                        processedCount: 0, duplicateCount: 0, rejectedCount: 0,
+                        deletedCount: acknowledgedCount, acknowledgementFailureCount: acknowledgementFailureCount,
+                        deliveryReceiptSentCount: 0, deliveryReceiptFailureCount: 0, receivedAt: Date()
+                    )
+                    return
+                }
+            }
+            try ensureUserSession(sessionID)
             let page = try await transportCoordinator.fetchRelayInboxPage(
                 recipientID: localIdentity.id,
                 after: relayInboxCursor,
@@ -1817,8 +1845,6 @@ final class ConversationService: ObservableObject {
             var processedCount = 0
             var duplicateCount = 0
             var rejectedCount = 0
-            var acknowledgedCount = 0
-            var acknowledgementFailureCount = 0
             var deliveryReceiptSentCount = 0
             var deliveryReceiptFailureCount = 0
             var pageCompleted = true
@@ -1875,15 +1901,8 @@ final class ConversationService: ObservableObject {
                 }
 
                 do {
-                    try await waitForRelayBulkRequestRateSlot(sessionID)
-                    try ensureUserSession(sessionID)
-                    _ = try await transportCoordinator.deleteRelayPacket(packetID: packet.id, relayConfiguration: securityState.relayConfiguration)
-                    try ensureUserSession(sessionID)
+                    try await acknowledgeRelayPacket(packetID: packet.id, sessionID: sessionID)
                     acknowledgedCount += 1
-                    do { try forwardSecrets.acknowledged(packetID: packet.id) }
-                    catch { failClosedForUndurableSecurityState(); throw error }
-                    relayPacketLedger.registerAcknowledged(packetID: packet.id)
-                    persistRelayPacketLedger()
                 } catch {
                     guard isCurrentUserSession(sessionID) else { return }
                     acknowledgementFailureCount += 1
@@ -1914,6 +1933,26 @@ final class ConversationService: ObservableObject {
             guard isCurrentUserSession(sessionID) else { return }
             registerRelayFailure(error, showUserFacingError: showDisabledError, context: "Relay-Inbox-Abruf")
         }
+    }
+
+    private func acknowledgeRelayPacket(packetID: UUID, sessionID: UUID) async throws {
+        try ensureUserSession(sessionID)
+        do { try forwardSecrets.prepareAcknowledgement(packetID: packetID) }
+        catch {
+            if forwardSecrets.blocked { failClosedForUndurableSecurityState() }
+            throw error
+        }
+        try await waitForRelayBulkRequestRateSlot(sessionID)
+        try ensureUserSession(sessionID)
+        // Both removal and an authenticated "already absent" response complete
+        // this idempotent DELETE. Thrown transport/authentication errors retain
+        // the original journal, receipt and durable acknowledgement intent.
+        _ = try await transportCoordinator.deleteRelayPacket(packetID: packetID, relayConfiguration: securityState.relayConfiguration)
+        try ensureUserSession(sessionID)
+        do { try forwardSecrets.acknowledged(packetID: packetID) }
+        catch { failClosedForUndurableSecurityState(); throw error }
+        relayPacketLedger.registerAcknowledged(packetID: packetID)
+        persistRelayPacketLedger()
     }
 
     private func retryPendingOutboundMessages(showEmptyResult: Bool, conversationID: UUID? = nil) async {
@@ -2701,7 +2740,8 @@ final class ConversationService: ObservableObject {
             pendingDraftDeletions: pendingDraftDeletions,
             discardedLegacyDraftIDs: discardedLegacyDraftIDs,
             pendingMessageCryptoDeletions: pendingMessageCryptoDeletions,
-            pendingPeerCryptoDeletions: pendingPeerCryptoDeletions
+            pendingPeerCryptoDeletions: pendingPeerCryptoDeletions,
+            pendingAttachmentDeletions: pendingAttachmentDeletions
         )
     }
 
@@ -2713,13 +2753,15 @@ final class ConversationService: ObservableObject {
             discardedLegacyDraftIDs = previous.discardedLegacyDraftIDs
             pendingMessageCryptoDeletions = previous.pendingMessageCryptoDeletions
             pendingPeerCryptoDeletions = previous.pendingPeerCryptoDeletions
+            pendingAttachmentDeletions = previous.pendingAttachmentDeletions
             return false
         }
         return true
     }
 
-    private func recordDeletionTombstones(for messages: [ChatMessage]) {
+    private func recordDeletionIntents(for messages: [ChatMessage]) {
         let now = Date()
+        pendingAttachmentDeletions.formUnion(messages.compactMap { $0.attachment?.id })
         deletionTombstones = deletionTombstones.filter { $0.value.expiresAt > now }
         for message in messages where !message.isIncoming {
             if let peerID = message.recipientID {
@@ -2814,11 +2856,39 @@ final class ConversationService: ObservableObject {
         }
     }
 
-    private func reclaimUnreferencedAttachments(_ removed: [ChatAttachment]) {
+    private func completePendingAttachmentDeletions() {
+        guard !pendingAttachmentDeletions.isEmpty else { return }
+        let previousPending = pendingAttachmentDeletions
         let retained = Set(conversations.flatMap { $0.messages.compactMap { $0.attachment?.id } })
-        for id in Set(removed.map(\.id)) where !retained.contains(id) {
-            do { try attachmentStore.deleteAttachment(id: id) }
-            catch { lastErrorMessage = "Die lokale Anhangsdatei konnte noch nicht gelöscht werden. " + error.localizedDescription }
+        var completed: Set<UUID> = []
+        var failure: String?
+        for id in pendingAttachmentDeletions {
+            // Another message can own the same attachment. Retire this intent
+            // without deleting the file; deletion of its last owner journals
+            // a new intent in that message's history transaction.
+            if retained.contains(id) {
+                completed.insert(id)
+                continue
+            }
+            do {
+                // Attachment stores treat an already absent file as success,
+                // covering a crash after deletion but before journal retirement.
+                try attachmentStore.deleteAttachment(id: id)
+                completed.insert(id)
+            } catch {
+                failure = "Eine lokale Anhangsdatei konnte noch nicht gelöscht werden. Die Bereinigung wird beim nächsten Entsperren erneut versucht. " + error.localizedDescription
+            }
+        }
+        guard !completed.isEmpty else {
+            if let failure { lastErrorMessage = failure }
+            return
+        }
+        pendingAttachmentDeletions.subtract(completed)
+        if !persistConversations() {
+            pendingAttachmentDeletions = previousPending
+            lastErrorMessage = "Die Bestätigung der lokalen Anhangsbereinigung konnte nicht gespeichert werden. " + (lastErrorMessage ?? "")
+        } else if let failure {
+            lastErrorMessage = failure
         }
     }
 

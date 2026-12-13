@@ -16,6 +16,7 @@ final class AppContainer: ObservableObject {
     private var isInBackground = false
     private var enrollmentTask: Task<Void, Never>?
     private var criticalFailureSubscription: AnyCancellable?
+    private var criticalFailureLockTask: Task<Void, Never>?
 
     var canUnlock: Bool {
         hasCriticalStartupFailure == false
@@ -36,8 +37,7 @@ final class AppContainer: ObservableObject {
         criticalFailureSubscription = conversationService.$criticalSessionFailure
             .compactMap { $0 }
             .sink { [weak self] failure in
-                self?.lock()
-                self?.startupErrorMessage = failure
+                self?.handleCriticalFailure(failure)
             }
     }
 
@@ -136,6 +136,7 @@ final class AppContainer: ObservableObject {
                 return
             }
             isUnlocked = true
+            startupErrorMessage = nil
             enrollAfterUnlock()
             return
         }
@@ -158,14 +159,34 @@ final class AppContainer: ObservableObject {
     }
 
     func lock() {
+        invalidatePresentedSession()
+        conversationService.suspendSensitiveState()
+    }
+
+    private func invalidatePresentedSession() {
         unlockRequestID = nil
         isUnlocking = false
         isUnlocked = false
         biometricGate.cancel()
-        conversationService.suspendSensitiveState()
         enrollmentTask?.cancel()
         enrollmentTask = nil
         PrivateRoomPreviewFiles.cleanupOwnedFiles()
+    }
+
+    private func handleCriticalFailure(_ failure: String) {
+        // @Published invokes this subscriber from willSet. Hide the UI now,
+        // but never reenter service persistence before its failure is latched.
+        // The service closes its authorization gate in the same synchronous
+        // failure path, before another MainActor action can run.
+        invalidatePresentedSession()
+        startupErrorMessage = failure
+        criticalFailureLockTask?.cancel()
+        criticalFailureLockTask = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled,
+                  self.conversationService.criticalSessionFailure != nil else { return }
+            self.conversationService.suspendSensitiveState()
+            self.criticalFailureLockTask = nil
+        }
     }
 
     func becameInactive() {

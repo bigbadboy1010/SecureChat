@@ -38,6 +38,9 @@ final class ForwardSecretService {
         // Optional only for migration of the existing encrypted version-1 store.
         let messageID: UUID?
         let kind: TransportPayloadKind?
+        // A durable processing decision made before the remote DELETE. Absence
+        // in older stores means that processing must be recovered first.
+        var acknowledgementRequestedAt: Date?
 
         var receiptReference: ReceiptReference? {
             guard kind == .message || kind == .attachmentChunk, let messageID else { return nil }
@@ -160,7 +163,8 @@ final class ForwardSecretService {
             }
             next.inbound[id] = Received(
                 digest: received.digest, plaintext: received.plaintext, expiresAt: received.expiresAt,
-                senderID: received.senderID, messageID: payload.messageID, kind: payload.kind
+                senderID: received.senderID, messageID: payload.messageID, kind: payload.kind,
+                acknowledgementRequestedAt: received.acknowledgementRequestedAt
             )
             migrated = true
         }
@@ -408,10 +412,38 @@ final class ForwardSecretService {
         next.peers[packet.senderID] = connection
         next.inbound[id] = Received(
             digest: digest, plaintext: bytes, expiresAt: packet.expiresAt, senderID: packet.senderID,
-            messageID: payload.messageID, kind: payload.kind
+            messageID: payload.messageID, kind: payload.kind, acknowledgementRequestedAt: nil
         )
         try commit(next)
         return bytes
+    }
+
+    /// Call after durable payload processing and acceptance of any required
+    /// receipt, before requesting relay deletion. The intent survives a lost
+    /// DELETE response, process termination and locking while awaiting the relay.
+    func prepareAcknowledgement(packetID: UUID) throws {
+        var next = try snapshot()
+        let id = packetID.uuidString.lowercased()
+        guard var received = next.inbound[id] else { throw PrivateChatError.invalidInboundPacket }
+        guard received.acknowledgementRequestedAt == nil else { return }
+        received.acknowledgementRequestedAt = Date()
+        next.inbound[id] = received
+        try commit(next)
+    }
+
+    /// Resume these DELETE operations independently of inbox delivery: a relay
+    /// may already have removed the packet before the previous session ended.
+    /// Existing journal count, byte and expiry limits also bound this queue.
+    func pendingAcknowledgementIDs() throws -> [UUID] {
+        let current = try snapshot()
+        let now = Date()
+        return try current.inbound
+            .filter { $0.value.acknowledgementRequestedAt != nil && $0.value.expiresAt > now }
+            .keys.sorted()
+            .map { id in
+                guard let packetID = UUID(uuidString: id) else { throw ForwardSecretError.persistence }
+                return packetID
+            }
     }
 
     /// Call only after relay deletion succeeds. Keep a receipt while any chunk

@@ -17,7 +17,7 @@ Der Eigentümer hat die Korrekturen nach dem kritischen Review ausdrücklich bea
 | Ein UI-Wechsel konnte einen Sendetask abbrechen und eine Nachricht im Zustand „Senden“ zurücklassen | Dauerhafte lokale Annahme liefert unmittelbar ein Ergebnis; der Service besitzt und dedupliziert den Sendetask. Sperren stellt noch laufende Nachrichten wieder in die Warteschlange | `ConversationService`, `UserSessionPrivacyTests` |
 | Ein verspäteter Entwurfsspeichervorgang konnte nach Senden/Löschen alten Text zurückbringen | Service-eigene Entwurfsstufe mit 350-ms-Debounce und Revisionsnummer; Sperren schreibt ausstehende Änderungen vor der Sitzungsinvalidierung | `stageDraft`, `flushPendingDrafts`, Lebenszyklustests |
 | Gelöschte Nachrichten konnten durch noch einmal gelieferte Relay-Pakete zurückkehren | Löschmarkierungen werden atomar mit der Historie verschlüsselt gespeichert und bei erneutem Empfang berücksichtigt | `MessageStoreSnapshot`, `EncryptedMessageStore`, Wiederanlauftests |
-| Nach Kontakt-/Chatlöschung konnten Entwürfe oder Kryptozustände zurückbleiben | Persistierte Aufräumaufträge erlauben einen sicheren Wiederanlauf über getrennte verschlüsselte Stores hinweg; explizite Kontaktlöschung entfernt Peer-Sitzungen | Snapshot-Journale, `forget_peer`, Fehler-Injektion |
+| Nach Kontakt-/Chatlöschung konnten Entwürfe oder Kryptozustände zurückbleiben | Persistierte Aufräumaufträge erlauben einen sicheren Wiederanlauf über getrennte verschlüsselte Stores und Anhangsdateien hinweg; explizite Kontaktlöschung entfernt Peer-Sitzungen | Snapshot-Journale, `forget_peer`, Fehler-Injektion |
 | Historie und Olm-Pickles waren bereits vor erfolgreicher Authentifizierung geladen | Vorher nur Sicherheitskonfiguration; sensible Zustände werden nach dem Entsperren geladen und nach erfolgreichem Sperren aus dem Service entfernt | `AppContainerPrivacyTests`, `prepareUserSession`, `suspendSensitiveState` |
 | Anhang und lange Bildunterschrift konnten die verschlüsselte Paketgröße überschreiten | Prüfung der tatsächlichen Nutzlastgrenzen und zusätzliche 128-KiB-Prüfung des fertigen Relay-Pakets; UI wird nach dauerhafter Annahme wieder bedienbar | Anhangs-/Crypto-Grenztests |
 | Veraltete Kryptodependencies und unvollständiges Inventar | vodozemac 0.11.2, gezielte transitive Updates, realer Cargo-Graph, RustSec-Scan, vollständige Lizenzdateien | `Cargo.lock`, `Docs/SBOM.md`, `dependencies`-Workflow |
@@ -31,7 +31,7 @@ Der Eigentümer hat die Korrekturen nach dem kritischen Review ausdrücklich bea
 
 ### Empfangsbestätigungen und Wiederholung
 
-Solange der Abschluss des ursprünglichen Relay-Pakets nicht bestätigt ist, bleiben das entschlüsselte Eingangsjournal und das bereits erzeugte Bestätigungspaket verfügbar. Eine Wiederholung verwendet dieselbe Paket-ID, denselben Ciphertext und dieselbe Signatur. Nach erfolgreichem Relay-ACK entfernt ein persistierter Zustandsübergang das Originaljournal und, wenn kein weiteres zugehöriges Journal existiert, die Bestätigung. Das gilt auch für mehrteilige Anhänge.
+Solange der Abschluss des ursprünglichen Relay-Pakets nicht bestätigt ist, bleiben das entschlüsselte Eingangsjournal und das bereits erzeugte Bestätigungspaket verfügbar. Eine Wiederholung verwendet dieselbe Paket-ID, denselben Ciphertext und dieselbe Signatur. Vor dem Relay-ACK wird die Abschlussabsicht dauerhaft gespeichert. Aktive Absichten werden nach Lock/Absturz unabhängig von einer erneuten Inbox-Lieferung wiederaufgenommen; ein bereits erfolgreich entfernter Relay-Eintrag lässt sich idempotent abschließen. Nach erfolgreichem Relay-ACK entfernt ein persistierter Zustandsübergang das Originaljournal und, wenn kein weiteres zugehöriges Journal existiert, die Bestätigung. Das gilt auch für mehrteilige Anhänge.
 
 Die Migration behält alte Digest-Kanonisierung bei. Alte Bestätigungen ohne noch aktives Originaljournal werden bereinigt; aktive Vorgänge behalten ihre exakten Pakete. Zusätzlich zu Paketanzahlen begrenzen getrennte Byte-Budgets Nutzpakete, Bestätigungen, Eingangsjournale und Engine-Zustand. Kapazitätsfehler nennen den betroffenen Bereich und bieten einen konkreten nächsten Schritt, statt einen allgemeinen Sitzungsfehler anzuzeigen.
 
@@ -39,11 +39,15 @@ Die Migration behält alte Digest-Kanonisierung bei. Alte Bestätigungen ohne no
 
 Der bisherige verschlüsselte Array-Store kann weiter gelesen werden; der neue Snapshot umfasst Historie, Löschmarkierungen und ausstehende Aufräumaufträge. Die Markierungen sind an Sender und Nachrichten-ID gebunden. Ihre Laufzeit deckt die zulässige Paketlebenszeit plus Zeitabweichung ab; abgelaufene Einträge werden entfernt. Die Prüfung ersetzt weder Authentifizierung noch Ablaufprüfung des empfangenen Pakets.
 
+Anhangsdateien haben ebenfalls ein dauerhaftes Löschjournal. Es berücksichtigt verbleibende Referenzen, wiederholt fehlgeschlagene Dateilöschungen nach authentifiziertem Laden und schließt bereits gelöschte Dateien nach einem Absturz idempotent ab.
+
 Löschen ist lokal: bereits beim Empfänger gespeicherte Kopien werden dadurch nicht entfernt. Kontaktblockierung hält Identitätsbindungen fest; nur ausdrückliche Kontaktlöschung räumt die Peer-Sitzungen vollständig auf. Der Rust-Vorgang verändert die eigene Identität und die eigenen Einmalschlüssel dabei nicht.
 
 ### Sperren und Fehler
 
 Sensitive Daten werden erst nach erfolgreicher Authentifizierung geladen. Die vorhandene Sperrung bei inaktiver App bleibt erhalten. Der Service schreibt gestufte Entwürfe zuerst, beendet Sitzungstasks und gibt danach erfolgreich gespeicherte sensible Zustände frei. Bei einem Speicherfehler wird nicht so getan, als sei die Änderung erfolgreich gesichert; der notwendige Reparaturzustand bleibt gesperrt erhalten.
+
+Der kritische Fehler-Observer verriegelt die Oberfläche sofort, ruft aber nicht synchron aus einem `@Published`-`willSet` in die Service-Persistenz zurück. Ein nachgelagerter MainActor-Schritt sieht den vollständig gesetzten Fehler; damit bleiben der letzte nicht gespeicherte Entwurf und eine noch nicht gespeicherte Kontaktblockierung für die Reparatur erhalten. Zwei Container-Regressionen prüfen diesen vollständigen Publisher-/Sperrpfad.
 
 Die Langzeitidentität wird weiterhin über den bestehenden gerätegebundenen Schlüsselbundpfad geladen. Diese Änderung behauptet weder hardwaregestützte Zeroization aller Swift-Kopien noch eine neue biometrisch versiegelte Keychain-Architektur.
 
@@ -70,7 +74,7 @@ Die native Auswertung wird nach dem tatsächlichen Lauf um Commit, Workflow-Link
 
 ## Verbleibende Arbeit und klare Grenzen
 
-1. **Freigabe:** `Config/SecurityReleaseGate.json` bleibt unverändert geschlossen. Die frühere Einzelautorisierung für einen Upload von Build 19 wird nicht auf Build 20 übertragen. Physische Interoperabilität mit zwei Geräten, unabhängiger Integrationsreview, kompatibler Relay-Rollout und Apples Verschlüsselungsdeklaration benötigen eigene belegte Schritte.
+1. **Freigabe:** `Config/SecurityReleaseGate.json` bleibt unverändert geschlossen. Der Eigentümer hat am 13.12.2026 zusätzlich den Upload des neuen, technisch geprüften Builds zu TestFlight zum Testen ausdrücklich beauftragt. Diese neue Autorisierung ersetzt keine Prüfung und keine Apple-Freigabe; der aktuelle Upload-/Compliance-Status wird separat dokumentiert. Physische Interoperabilität mit zwei Geräten, unabhängiger Integrationsreview, kompatibler Relay-Rollout und Apples Verschlüsselungsdeklaration benötigen eigene belegte Schritte.
 2. **Große Verläufe:** Entwurfs-I/O ist entkoppelt und gebündelt. Die übrige Historie wird weiterhin als verschlüsselter Snapshot gespeichert; eine inkrementelle, messbar skalierende Datenbank-/Actor-Migration ist noch nicht enthalten. Vor einer solchen Migration sind große synthetische Verläufe und echte Geräteprofile erforderlich.
 3. **Zustellung im Hintergrund:** Diese Änderung führt keinen Push-Dienst und keine garantierte Hintergrundzustellung ein. Ein offener, entsperrter Client und ein kompatibler Relay bleiben für die vorhandenen Abläufe relevant.
 4. **Identitätswechsel und Geräteverlust:** Kein automatisches Vertrauensreset, keine stille Entschlüsselungs-Fallbacks. Ein vollständiger Geräteumzug bzw. Recovery-Ablauf bleibt gesonderte Produkt- und Sicherheitsarbeit.

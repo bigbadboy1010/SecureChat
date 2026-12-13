@@ -16,7 +16,7 @@ struct MessageCryptoDeletion: Codable, Equatable, Hashable {
 }
 
 /// History and deletion decisions are encrypted and committed together.
-/// Pending draft cleanup is a durable journal for the separate draft store.
+/// Cleanup journals cover the separate draft, attachment and crypto stores.
 struct MessageStoreSnapshot: Codable, Equatable {
     let version: Int
     var conversations: [StoredConversation]
@@ -25,6 +25,7 @@ struct MessageStoreSnapshot: Codable, Equatable {
     var discardedLegacyDraftIDs: Set<UUID>
     var pendingMessageCryptoDeletions: Set<MessageCryptoDeletion>
     var pendingPeerCryptoDeletions: Set<String>
+    var pendingAttachmentDeletions: Set<UUID>
 
     init(
         conversations: [StoredConversation] = [],
@@ -32,7 +33,8 @@ struct MessageStoreSnapshot: Codable, Equatable {
         pendingDraftDeletions: Set<UUID> = [],
         discardedLegacyDraftIDs: Set<UUID> = [],
         pendingMessageCryptoDeletions: Set<MessageCryptoDeletion> = [],
-        pendingPeerCryptoDeletions: Set<String> = []
+        pendingPeerCryptoDeletions: Set<String> = [],
+        pendingAttachmentDeletions: Set<UUID> = []
     ) {
         version = 1
         self.conversations = conversations
@@ -41,6 +43,26 @@ struct MessageStoreSnapshot: Codable, Equatable {
         self.discardedLegacyDraftIDs = discardedLegacyDraftIDs
         self.pendingMessageCryptoDeletions = pendingMessageCryptoDeletions
         self.pendingPeerCryptoDeletions = pendingPeerCryptoDeletions
+        self.pendingAttachmentDeletions = pendingAttachmentDeletions
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, conversations, deletionTombstones, pendingDraftDeletions
+        case discardedLegacyDraftIDs, pendingMessageCryptoDeletions, pendingPeerCryptoDeletions
+        case pendingAttachmentDeletions
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decode(Int.self, forKey: .version)
+        conversations = try container.decode([StoredConversation].self, forKey: .conversations)
+        deletionTombstones = try container.decode([MessageDeletionTombstone].self, forKey: .deletionTombstones)
+        pendingDraftDeletions = try container.decode(Set<UUID>.self, forKey: .pendingDraftDeletions)
+        discardedLegacyDraftIDs = try container.decode(Set<UUID>.self, forKey: .discardedLegacyDraftIDs)
+        pendingMessageCryptoDeletions = try container.decode(Set<MessageCryptoDeletion>.self, forKey: .pendingMessageCryptoDeletions)
+        pendingPeerCryptoDeletions = try container.decode(Set<String>.self, forKey: .pendingPeerCryptoDeletions)
+        // Earlier version-one snapshots predate the attachment cleanup journal.
+        pendingAttachmentDeletions = try container.decodeIfPresent(Set<UUID>.self, forKey: .pendingAttachmentDeletions) ?? []
     }
 }
 

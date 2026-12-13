@@ -15,6 +15,7 @@ final class ForwardSecretLifecycleTests: XCTestCase {
         let senderID: String
         let messageID: UUID?
         let kind: TransportPayloadKind?
+        let acknowledgementRequestedAt: Date?
     }
 
     private struct StoredState: Decodable {
@@ -98,7 +99,9 @@ final class ForwardSecretLifecycleTests: XCTestCase {
 
             _ = try sender.receive(sentReceipt, peer: alice.trustedPeer(bob.identity))
             try sender.delivered(messageID: original.messageID, peerID: bob.identity.id)
+            try sender.prepareAcknowledgement(packetID: sentReceipt.id)
             try sender.acknowledged(packetID: sentReceipt.id)
+            try receiver.prepareAcknowledgement(packetID: packet.id)
             try receiver.acknowledged(packetID: packet.id)
             if index.isMultiple(of: 64) {
                 XCTAssertTrue(try state(alice).outbound.isEmpty)
@@ -225,6 +228,7 @@ final class ForwardSecretLifecycleTests: XCTestCase {
         let restored = try restart(bob)
         XCTAssertEqual(try state(bob).outbound.count, 1)
         XCTAssertEqual(try state(bob).inbound[packet.id.uuidString.lowercased()]?.messageID, original.messageID)
+        XCTAssertTrue(try restored.pendingAcknowledgementIDs().isEmpty, "Migration must not authorize deletion of an unprocessed legacy journal")
         XCTAssertEqual(try restored.makePacket(payload: pendingPayload, recipientID: alice.identity.id, packetID: pendingID), pendingPacket)
         try restored.acknowledged(packetID: packet.id)
         XCTAssertTrue(try state(bob).outbound.isEmpty)
@@ -313,6 +317,7 @@ final class ForwardSecretLifecycleTests: XCTestCase {
         let disk = FailingLifecycleStore(data: try XCTUnwrap(bob.storage.data))
         let service = ForwardSecretService(store: disk, local: bob.identity)
         try service.load()
+        try service.prepareAcknowledgement(packetID: packet.id)
         let before = disk.data
         disk.failWrites = true
 
@@ -325,11 +330,82 @@ final class ForwardSecretLifecycleTests: XCTestCase {
 
         let restored = ForwardSecretService(store: disk, local: bob.identity)
         try restored.load()
+        XCTAssertEqual(try restored.pendingAcknowledgementIDs(), [packet.id])
         XCTAssertEqual(try restored.makePacket(payload: acknowledgement, recipientID: alice.identity.id, packetID: receiptID), sent)
         try restored.acknowledged(packetID: packet.id)
         let saved = try DateCoding.makeDecoder().decode(StoredState.self, from: XCTUnwrap(disk.data))
         XCTAssertTrue(saved.inbound.isEmpty)
         XCTAssertTrue(saved.outbound.isEmpty)
+    }
+
+    func testPreparedAcknowledgementSurvivesLockAndRestartWithoutReceivingOriginalAgain() throws {
+        let alice = try peer("Alice"), bob = try peer("Bob")
+        let original = message(from: alice, to: bob)
+        let packet = try alice.packet(to: bob, payload: original)
+        _ = try bob.crypto.receive(packet, peer: bob.trustedPeer(alice.identity))
+        let acknowledgement = receipt(for: original)
+        let receiptID = UUID()
+        let exactReceipt = try bob.crypto.makePacket(payload: acknowledgement, recipientID: alice.identity.id, packetID: receiptID)
+        XCTAssertTrue(try bob.crypto.pendingAcknowledgementIDs().isEmpty)
+
+        // The application has durably processed the original and the relay has
+        // accepted its receipt. Persist the DELETE decision before the request.
+        try bob.crypto.prepareAcknowledgement(packetID: packet.id)
+        let prepared = bob.storage.data
+        XCTAssertNotNil(try state(bob).inbound[packet.id.uuidString.lowercased()]?.acknowledgementRequestedAt)
+        try bob.crypto.prepareAcknowledgement(packetID: packet.id)
+        XCTAssertEqual(prepared, bob.storage.data, "Repeated preparation must retain the first durable decision")
+        bob.crypto.unload()
+        XCTAssertThrowsError(try bob.crypto.pendingAcknowledgementIDs())
+
+        // A successful remote DELETE may have lost its response during lock or
+        // termination. Resume from local intent without another inbox delivery.
+        let restored = try restart(bob)
+        XCTAssertEqual(try restored.pendingAcknowledgementIDs(), [packet.id])
+        XCTAssertEqual(try restored.makePacket(payload: acknowledgement, recipientID: alice.identity.id, packetID: receiptID), exactReceipt)
+        try restored.acknowledged(packetID: packet.id)
+        XCTAssertTrue(try restored.pendingAcknowledgementIDs().isEmpty)
+        XCTAssertTrue(try state(bob).inbound.isEmpty)
+        XCTAssertTrue(try state(bob).outbound.isEmpty)
+        let completed = bob.storage.data
+        try restored.acknowledged(packetID: packet.id)
+        XCTAssertEqual(completed, bob.storage.data, "A repeated successful DELETE must have idempotent local cleanup")
+        XCTAssertThrowsError(try restored.prepareAcknowledgement(packetID: UUID()))
+        XCTAssertEqual(completed, bob.storage.data, "Unknown packet IDs must not create acknowledgement intents")
+    }
+
+    func testAcknowledgementPreparationFailurePreservesJournalAndFailsClosed() throws {
+        let alice = try peer("Alice"), bob = try peer("Bob")
+        let original = message(from: alice, to: bob)
+        let packet = try alice.packet(to: bob, payload: original)
+        _ = try bob.crypto.receive(packet, peer: bob.trustedPeer(alice.identity))
+        let acknowledgement = receipt(for: original)
+        let receiptID = UUID()
+        let exactReceipt = try bob.crypto.makePacket(payload: acknowledgement, recipientID: alice.identity.id, packetID: receiptID)
+        let disk = FailingLifecycleStore(data: try XCTUnwrap(bob.storage.data))
+        let service = ForwardSecretService(store: disk, local: bob.identity)
+        try service.load()
+        let before = disk.data
+        disk.failWrites = true
+
+        XCTAssertThrowsError(try service.prepareAcknowledgement(packetID: packet.id)) { error in
+            guard case ForwardSecretError.persistence = error else { return XCTFail("Expected persistence failure") }
+        }
+        XCTAssertTrue(service.blocked)
+        XCTAssertEqual(before, disk.data)
+        XCTAssertThrowsError(try service.pendingAcknowledgementIDs(), "An undurable processing decision must not authorize remote deletion")
+        service.unload()
+        disk.failWrites = false
+        XCTAssertThrowsError(try service.load(), "Unloading must not repair a poisoned live instance")
+
+        let restored = ForwardSecretService(store: disk, local: bob.identity)
+        try restored.load()
+        XCTAssertTrue(try restored.pendingAcknowledgementIDs().isEmpty)
+        XCTAssertEqual(try restored.makePacket(payload: acknowledgement, recipientID: alice.identity.id, packetID: receiptID), exactReceipt)
+        try restored.prepareAcknowledgement(packetID: packet.id)
+        XCTAssertEqual(try restored.pendingAcknowledgementIDs(), [packet.id])
+        try restored.acknowledged(packetID: packet.id)
+        XCTAssertTrue(try restored.pendingAcknowledgementIDs().isEmpty)
     }
 
     func testReceiptRetryRejectsChangedSemanticPayloadWithoutChangingCommittedState() throws {
