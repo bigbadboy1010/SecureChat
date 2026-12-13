@@ -2,7 +2,7 @@
 
 Stand: 13. Dezember 2026. Dies ist der neue Quellkandidat, noch keine Behauptung eines akzeptierten oder installierbaren Apple-Builds.
 
-**Aktueller Lieferstand:** Der Besitzer hat **1.5.3 (20)** auf seinem Mac archiviert. Der vollständige Helper bestätigt das Archive samt App-Signatur und verwendet es beim Wiederanlauf erneut. Der lokale Export scheiterte anschließend beim IPA-Packaging an einem belegten Konflikt zwischen Apples `openrsync` und dem über `PATH` ausgewählten Homebrew-rsync. Die Ursache und Korrektur stehen im letzten Abschnitt. Distributions-IPA, Apple-Upload, Verarbeitung und Testerverfügbarkeit sind weiterhin nicht belegt.
+**Aktueller Lieferstand:** **1.5.3 (20)** ist auf dem Besitzer-Mac archiviert und als Distributions-IPA vollständig vom Helper geprüft. Die gezielte System-PATH-Korrektur behebt den belegten Konflikt zwischen Apples `openrsync` und Homebrew-rsync. Der anschließende Uploadversuch endete mit Exit **70** und Apples ausdrücklicher Meldung **Invalid Export Compliance Code**. Das am 20.10. hochgeladene Verschlüsselungsdokument steht bei der erneuten Live-Prüfung weiterhin auf **In Review**, ohne genehmigten Schlüsselwert. Der Helper speichert den Upload konservativ als **`uncertain`** und sperrt eine Wiederholung. Build 20 ist in der aktuellen Upload-/TestFlight-Ansicht nicht sichtbar; erfolgreich abgeschlossene Apple-Verarbeitung und Testerverfügbarkeit sind nicht bestätigt.
 
 ## Eigentümerauftrag
 
@@ -15,8 +15,10 @@ Die Autorisierung ist von technischen Prüfungen, Apple-Compliance und tatsächl
 - App: PrivateRoom, Bundle `org.francois.PrivateChat`, Apple-App-ID `6779635165`.
 - Aktuell testbar: **1.5.1 (18)**, Status **Testing**, mit bestehenden internen und externen Gruppen.
 - Build 19 ist nicht als erfolgreich verarbeiteter Upload sichtbar.
+- Auch **Build 20** erscheint bei der erneuten Live-Prüfung nach dem Uploadfehler nicht in der nach neuestem Datum geordneten Uploadliste. Diese Momentaufnahme allein beweist keinen endgültigen Verarbeitungszustand; die ausdrückliche Fehlermeldung stammt aus dem zugehörigen Besitzer-Uploadlog.
 - Das ANSSI-Dokument ist inzwischen **vorhanden** und wurde am **20.10.2026** hochgeladen. Die historische Aussage, die Unterlage fehle, ist überholt.
 - Apple zeigt für dieses Dokument weiterhin **In Review** und keinen genehmigten Key Value. Der private Nachweis und seine Referenznummer werden nicht in dieses öffentliche Repository kopiert.
+- Die von Apple genannten Metadatenvoraussetzungen wurden zusätzlich gelesen: Die deutsche App-Beschreibung ist ausgefüllt, und **175 Länder/Regionen** werden unter Verfügbarkeit als verfügbar angezeigt. Das bestätigt vorhandene Angaben, nicht deren rechtliche oder fachliche Anerkennung durch Apple. Es wurden dabei keine Metadaten oder Länder geändert.
 - Der vorhandene Xcode-Cloud-Workflow **PrivateRoom — iOS Simulator QA** verwendet ein separates QA-Repository, baut einen Simulator und hat keine Archive-/TestFlight-Postaktion. Er ist daher kein bereits vorhandener signierter Uploadweg für diesen SecureChat-Branch.
 
 Quellen: [TestFlight](https://appstoreconnect.apple.com/apps/6779635165/testflight/ios), [App-Information und Verschlüsselungsunterlagen](https://appstoreconnect.apple.com/apps/6779635165/distribution/info). Die Aussagen beschreiben die am 13.12. tatsächlich sichtbare Oberfläche; sie sind keine neue behördliche oder rechtliche Einstufung.
@@ -32,7 +34,7 @@ Der neue Workflow **PrivateRoom — Manual TestFlight Review** wurde im bestehen
 - Repository: `bigbadboy1010/SecureChat`; exakter manueller Branch `fix/privateroom-review-20261213`.
 - Projekt/Scheme: `PrivateChat.xcodeproj` / `PrivateChat`.
 - Aktion: **Archive – iOS**, Distribution Preparation **App Store Connect**.
-- Nächste produktweite Buildnummer: **20**, von Apple bestätigt.
+- Nächste produktweite Buildnummer bei der damaligen Workflow-Vorbereitung **vor dem lokalen Uploadversuch**: **20**, von Apple angezeigt. Das ist keine neue Aussage über die heutige Wiederverwendbarkeit der Nummer nach diesem Versuch.
 - Clean Build; angezeigte aktuelle Release-Umgebung Xcode 27.2 / macOS 27.2.1.
 - Keine automatische Testergruppenaktion. Der ältere Simulator-QA-Workflow blieb unverändert.
 
@@ -40,7 +42,7 @@ Der neue Workflow **PrivateRoom — Manual TestFlight Review** wurde im bestehen
 
 ### Tatsächliche Cloud-Blockade
 
-Die anschließende Live-Prüfung der [Cloud-Buildübersicht](https://appstoreconnect.apple.com/teams/c0f24b9e-ebab-4ce8-b18c-8f089b9c1b8c/xcode-cloud/products/d6214269-52b9-4f25-9865-ec668c5efed4/groups) am 13.12. zeigte **Usage Limit Reached**. Laut Apple ist das Monatskontingent ausgeschöpft und wird am **11. Januar 2027** zurückgesetzt. Es wurde kein kostenpflichtiges Upgrade vorgenommen und noch kein neuer Cloud-Build gestartet. Die Produktnummer 20 blieb bei dieser Prüfung verfügbar. Diese Kontingentsperre ist von Apples noch offener Verschlüsselungsprüfung getrennt.
+Die anschließende Live-Prüfung der [Cloud-Buildübersicht](https://appstoreconnect.apple.com/teams/c0f24b9e-ebab-4ce8-b18c-8f089b9c1b8c/xcode-cloud/products/d6214269-52b9-4f25-9865-ec668c5efed4/groups) am 13.12. zeigte **Usage Limit Reached**. Laut Apple ist das Monatskontingent ausgeschöpft und wird am **11. Januar 2027** zurückgesetzt. Es wurde kein kostenpflichtiges Upgrade vorgenommen und noch kein neuer Cloud-Build gestartet. Die Produktnummer 20 blieb bei dieser früheren Prüfung vor dem lokalen Uploadversuch verfügbar. Diese Kontingentsperre ist von Apples noch offener Verschlüsselungsprüfung getrennt.
 
 Als alternativer Lieferweg wurde ein vollständiger lokaler Mac-Helper implementiert, der an den geprüften Commit gebunden ist. Dabei bleiben Projektidentität, Buildnummer, Verschlüsselungsdeklaration und Prüfnachweise erhalten; ein neues Cloud-Abonnement ist dafür nicht erforderlich. Zum Zeitpunkt dieser ersten Implementierung bestanden **75/75 portable Python-Tests**, einschließlich 71 neuer Liefer-/Resume-Prüfungen und vier bestehender Kryptomanifest-Tests; der lokale Mac-Lauf stand damals noch aus. Seine späteren Ergebnisse und Korrekturen sind unten protokolliert. Der konkrete lokale Ablauf steht im [TestFlight-Runbook](IOS-TESTFLIGHT-RUNBOOK.md).
 
@@ -48,7 +50,7 @@ Ein Simulator-Erfolg gilt nicht als signiertes Archiv, und ein Archiv gilt nicht
 
 ## Unveränderte korrekte Deklaration
 
-`ITSAppUsesNonExemptEncryption` bleibt **true**. Kein erfundener `ITSEncryptionExportComplianceCode` wird hinzugefügt. Die inzwischen eingereichte Unterlage wird nicht durch eine technische Zusammenfassung ersetzt. Ob Apple den neuen Upload bereits akzeptiert, muss der tatsächliche Uploadversuch beziehungsweise eine sichtbare Freigabe zeigen; der historische Fehler **90592** allein ist kein neuer Uploadnachweis.
+`ITSAppUsesNonExemptEncryption` bleibt **true**. Kein erfundener `ITSEncryptionExportComplianceCode` wird hinzugefügt. Die inzwischen eingereichte Unterlage wird nicht durch eine technische Zusammenfassung ersetzt. Der aktuelle Uploadversuch von Build 20 meldet **Invalid Export Compliance Code**, jedoch ohne numerischen ITMS-Code im bereitgestellten Xcode-Output. Der historische Fehler **90592** von Build 19 wird damit nicht als neuer numerischer Fehlercode ausgegeben. Ein tatsächlich von Apple genehmigter Schlüssel muss zuerst der richtigen App und Dokumentation zugeordnet und anschließend in einem regulär geprüften neuen Quellkandidaten berücksichtigt werden.
 
 ## Runner-Verfügbarkeit
 
@@ -124,4 +126,20 @@ Zusätzlich zeigt der Helper bei Archive-/Exportfehlern ausgewählte, begrenzte 
 
 **112/112 portable Tests bestehen**, einschließlich elf neuer Environment-, Diagnose- und Export-/Upload-Kontrollflussprüfungen. Harmlose echte Kindprozesse bestätigen den festen PATH und die erhaltene übrige Umgebung; Exportfehler erhalten das bestätigte Archive, die State-Bytes und die bisherigen Logs. Python-3.9-Grammatik und Syntax sowie `git diff --check` bestehen. Der zusätzliche native Test stellt einen kontrollierten fremden rsync-Gegenprozess vor die Systemwerkzeuge und prüft anschließend mit dem Produktions-Environment denselben Kopiervorgang einschließlich Dateiinhalten und Extended Attributes.
 
-Für das bereits bestätigte Besitzer-Archive wurde unmittelbar ein gezielter Aufruf des bisherigen geprüften Starters mit dem festen System-PATH bereitgestellt. Sein tatsächliches Export-/Uploadergebnis und der ergänzte native Regressionstest werden getrennt dokumentiert, sobald sie vorliegen. Eine korrigierte Umgebung allein ist noch kein erfolgreicher IPA- oder Apple-Nachweis.
+Der ergänzte native [Run 49146489546](https://github.com/bigbadboy1010/SecureChat/actions/runs/49146489546), Job `151183265878`, endete am **13.12.2026 um 19:24 Uhr Europe/Vienna** mit **success**, Xcode **26.6 (17F113)**. Der geprüfte Helper `74633382b98d5d6babb6a54b5eda9a2285bc12a4` und der ausgeführte PR-Merge `c4ed2ed62e6ceeb35b0575ce91973fc84da412d4` besitzen denselben Tree `830b81d3b647c2ab0560334fa81ad49c517505d5`. Der unsichere PATH rief den kontrollierten Gegenprozess mit `--server` und `--extended-attributes` auf und scheiterte. Mit dem Produktions-Environment endete der echte Kopieraufruf mit Exit **0**, erhielt Dateiinhalt und Extended Attribute und startete keinen fremden Gegenprozess. Beide echten Xcode-Preflights, State-/Quellhash-Erhaltung und die Signatur-CLI-Prüfungen bestehen weiterhin. [Bereinigte Evidenz einschließlich verifizierter Artefaktprüfsumme](evidence/testflight-rsync-environment-2026-12-13.json).
+
+### Tatsächlicher Besitzerexport mit korrigiertem Prozess-PATH
+
+Der unmittelbar bereitgestellte Aufruf des bisherigen geprüften Starters mit `PATH=/usr/bin:/bin:/usr/sbin:/sbin` bestand auf **Xcode 27.0** den lokalen Export und die vollständige IPA-Prüfung. Das gespeicherte Archive `20261213T181312Z-archive-a8e97ce4` wurde wiederverwendet; Exportversuch `20261213T181907Z-export-de60890a`. Der Helper bestätigte die Distribution-Signatur einschließlich Apple-Distribution-OID, Team-/App-Entitlements, `get-task-allow=false` und App-Store-Profil. Der Besitzer meldete `Verified archive`, `Verified IPA` und IPA-SHA-256 **`fc948dfc9fbf2f9ed7c7a094df0873d5e5f0e93e44a2463407a90d5664fc133d`**.
+
+Danach begann der autorisierte Uploadexport `20261213T181924Z-upload-eb182cb5`, Log `20261213T181924Z-a3a0e29b-upload.log`. Er lief über die 120-Sekunden-Fortschrittsmeldung hinaus und endete mit Exit **70**. Die anschließend rein lesend bereitgestellte Ausgabe belegt um **19:21:28 Europe/Vienna** Apples Meldung **Invalid Export Compliance Code**: Der leere Schlüsselwert in der App stimmt laut Apple nicht mit ihrer Verschlüsselungsdokumentation überein. Apple-Request-IDs und private Zertifikatdetails werden hier nicht veröffentlicht. Dieser tatsächliche Distributions-IPA-Nachweis wird nicht mit einer erfolgreichen Apple-Annahme oder installierbaren TestFlight-Version gleichgesetzt.
+
+## Aktuelle Uploadsperre und nächster belegbarer Schritt
+
+Der Besitzer las anschließend `upload_status=uncertain`, `uploaded_at=null` und den ursprünglichen Exit-70-Fehler aus dem gespeicherten State. Der derzeitige Helper erkennt nur das strukturierte Format `ERROR ITMS-90592` als eindeutige Compliance-Ablehnung. Die vorliegende Xcode-Meldung enthält diese numerische Form nicht; deshalb greift der konservative Schutz für einen bereits gestarteten Upload. Auch `--retry-failed-upload` hebt `uncertain` nicht auf. Der aktuelle Starter und die PATH-Korrektur ändern diese Entscheidung nicht.
+
+Die erneute Live-Prüfung bestätigt ein am **20. Oktober 2026** hochgeladenes Dokument mit Status **In Review** und Key Value **„–“**. Build **1.5.1 (18)** bleibt **Testing**. App-Beschreibung und Verfügbarkeit sind vorhanden. Diese Beobachtungen stützen den fehlenden genehmigten Schlüssel als aktuellen Uploadblocker; sie erklären nicht, warum Apple die Dokumentprüfung noch nicht abgeschlossen hat. Die [offizielle Apple-Anleitung](https://developer.apple.com/help/app-store-connect/manage-app-information/determine-and-upload-app-encryption-documentation) beschreibt die Ausgabe des Schlüsselwerts nach Genehmigung der Dokumentation.
+
+Eine vollständige [Supportanfrage an Apple](APPLE-EXPORT-COMPLIANCE-SUPPORT-DRAFT.md) ist vorbereitet, aber **nicht gesendet**. Sie fragt nach dem Prüfstatus, gegebenenfalls fehlenden Angaben und der Zuordnung der bestehenden Unterlage zum aktuellen Kandidaten. Der Versand erfordert eine ausdrückliche Zustimmung des Eigentümers für diese Nachricht an einen Dritten.
+
+Bis ein genehmigter, passender Code beziehungsweise eine konkrete Apple-Klärung vorliegt, erfolgt kein neuer Upload. Die vorhandenen signierten Artefakte und der State bleiben erhalten. Vor einer späteren Wiederaufnahme muss der konkrete alte Versuch anhand unveränderter Originalbelege und des Apple-Status abgeglichen werden. Eine bloße Matcher-Erweiterung würde den bereits gespeicherten `uncertain`-Zustand nicht auflösen. Der bestehende Helper besitzt keinen unterstützten Reconciliation-Befehl; erforderliche Recovery muss separat implementiert und geprüft werden, statt State manuell zu ändern. Da der aktuelle App-Pin einen nachträglich ergänzten Compliance-Code ausdrücklich ablehnt, erfordert dessen korrekte Aufnahme einen neuen überprüften Quellstand und ein neu signiertes Artefakt. Eine notwendige Buildnummer wird erst anhand des dann aktuellen Apple-Stands festgelegt.

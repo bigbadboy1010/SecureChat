@@ -1,13 +1,13 @@
 #!/bin/bash
 # Standalone launcher for the owner-authorized, immutable Build 20 upload.
-# Includes the native preflight and inline codesign requirement repairs.
+# Includes native preflight, inline codesign and Apple rsync environment repairs.
 set -euo pipefail
 umask 077
 
 SCRIPT_DIRECTORY="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
 CANDIDATE_LOCAL_HELPER="${SCRIPT_DIRECTORY}/build-testflight-candidate.py"
-CANDIDATE_HELPER_URL='https://raw.githubusercontent.com/bigbadboy1010/SecureChat/af0144eb84be8ff160337e91ec26e6068df20746/scripts/build-testflight-candidate.py'
-CANDIDATE_HELPER_SHA256='7802e293c877b1bf6c38e4f74cf458ef9e545b2b0ff01333c292a42df9fe458e'
+CANDIDATE_HELPER_URL='https://raw.githubusercontent.com/bigbadboy1010/SecureChat/74633382b98d5d6babb6a54b5eda9a2285bc12a4/scripts/build-testflight-candidate.py'
+CANDIDATE_HELPER_SHA256='916b3f28820e21370375354e8013753b888eaa77a320ea48acbe2f47b4546b32'
 CANDIDATE_TEMP_DIRECTORY=''
 CANDIDATE_PYTHON=''
 

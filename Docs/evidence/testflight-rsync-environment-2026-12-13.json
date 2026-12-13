@@ -1,0 +1,273 @@
+{
+  "app_source_commit": "1faa2632aff9d2413321f87265c2a5a5bd47fca6",
+  "archive_created": false,
+  "completed_at": "2026-12-13T18:24:09+00:00",
+  "error": null,
+  "initial_state_preserved": true,
+  "ipa_created": false,
+  "observations": [
+    {
+      "git_status": "",
+      "ignored_files": [],
+      "stage": "pristine_pinned_source",
+      "workspace_entries": []
+    },
+    {
+      "git_status": "!! PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/\n",
+      "ignored_files": [],
+      "stage": "reported_empty_directory_reproduction",
+      "workspace_entries": [
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata",
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/swiftpm",
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/configuration"
+      ]
+    },
+    {
+      "git_status": "",
+      "ignored_files": [],
+      "stage": "after_empty_directory_recovery",
+      "workspace_entries": []
+    },
+    {
+      "git_status": "!! PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/\n",
+      "ignored_files": [],
+      "stage": "after_first_native_preflight_before_normalization",
+      "workspace_entries": [
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata",
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/swiftpm",
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/configuration"
+      ]
+    },
+    {
+      "git_status": "!! PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/\n",
+      "ignored_files": [],
+      "stage": "after_resumed_native_preflight_before_normalization",
+      "workspace_entries": [
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata",
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/swiftpm",
+        "PrivateChat.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/configuration"
+      ]
+    },
+    {
+      "git_status": "",
+      "ignored_files": [],
+      "stage": "after_resumed_native_preflight",
+      "workspace_entries": []
+    }
+  ],
+  "result": "passed",
+  "rsync_environment_verified": true,
+  "saved_source_state_preserved": true,
+  "schema": 1,
+  "signature_cli_verified": true,
+  "signature_observations": [
+    {
+      "arguments": [
+        "/usr/bin/codesign",
+        "--verify",
+        "--deep",
+        "--strict",
+        "--verbose=2",
+        "-R",
+        "=anchor apple",
+        "/usr/bin/true"
+      ],
+      "name": "apple_anchor_accepts_system_binary",
+      "output_truncated": false,
+      "return_code": 0,
+      "stderr": "/usr/bin/true: valid on disk\n/usr/bin/true: satisfies its Designated Requirement\n/usr/bin/true: explicit requirement satisfied",
+      "stdout": ""
+    },
+    {
+      "arguments": [
+        "/usr/bin/codesign",
+        "--verify",
+        "--deep",
+        "--strict",
+        "--verbose=2",
+        "-R",
+        "anchor apple",
+        "/usr/bin/true"
+      ],
+      "name": "legacy_missing_inline_prefix_reproduced",
+      "output_truncated": false,
+      "return_code": 1,
+      "stderr": "anchor apple: No such file or directory\ninvalid requirement specification",
+      "stdout": ""
+    },
+    {
+      "arguments": [
+        "/usr/bin/codesign",
+        "--verify",
+        "--deep",
+        "--strict",
+        "--verbose=2",
+        "-R",
+        "=anchor apple and identifier \"org.francois.PrivateRoom.CodesignNegativeProbe\"",
+        "/usr/bin/true"
+      ],
+      "name": "wrong_identifier_rejected_as_requirement",
+      "output_truncated": false,
+      "return_code": 3,
+      "stderr": "/usr/bin/true: valid on disk\n/usr/bin/true: satisfies its Designated Requirement\ntest-requirement: code failed to satisfy specified code requirement(s)",
+      "stdout": ""
+    },
+    {
+      "arguments": [
+        "/usr/bin/csreq",
+        "-r",
+        "=anchor apple generic and certificate leaf[subject.OU] = \"355NB9T8RJ\"",
+        "-t"
+      ],
+      "name": "archive_product_requirement_parses",
+      "output_truncated": false,
+      "return_code": 0,
+      "stderr": "",
+      "stdout": "anchor apple generic and certificate leaf[subject.OU] = \"355NB9T8RJ\""
+    },
+    {
+      "arguments": [
+        "/usr/bin/csreq",
+        "-r",
+        "=anchor apple generic and certificate leaf[subject.OU] = \"355NB9T8RJ\" and certificate leaf[field.1.2.840.113635.100.6.1.4] exists",
+        "-t"
+      ],
+      "name": "distribution_product_requirement_parses",
+      "output_truncated": false,
+      "return_code": 0,
+      "stderr": "",
+      "stdout": "anchor apple generic and certificate leaf[subject.OU] = \"355NB9T8RJ\" and certificate leaf[field.1.2.840.113635.100.6.1.4] /* exists */"
+    }
+  ],
+  "source_sha256_after_first_preflight": "13590bcfdf4cdbe0b4f14e331fb7a564e57d00d0bff34578437ebb2f754b62be",
+  "source_sha256_after_resume": "13590bcfdf4cdbe0b4f14e331fb7a564e57d00d0bff34578437ebb2f754b62be",
+  "source_sha256_before": "13590bcfdf4cdbe0b4f14e331fb7a564e57d00d0bff34578437ebb2f754b62be",
+  "started_at": "2026-12-13T18:23:38+00:00",
+  "toolchain_observations": [
+    {
+      "arguments": [
+        "/usr/bin/rsync",
+        "-8aPhhE",
+        "<TOOLCHAIN_PROBE>/source/Symbols",
+        "--link-dest",
+        "<TOOLCHAIN_PROBE>/empty-link-base",
+        "<TOOLCHAIN_PROBE>/untrusted_path_reaches_rsync_child"
+      ],
+      "data_preserved": false,
+      "fake_rsync_arguments": [
+        "--server",
+        "-g",
+        "-l",
+        "--partial",
+        "-o",
+        "-p",
+        "-D",
+        "-r",
+        "-t",
+        "-h",
+        "-h",
+        "-W",
+        "--dirs",
+        "--extended-attributes",
+        "-8",
+        "--link-dest=<TOOLCHAIN_PROBE>/empty-link-base",
+        ".",
+        "<TOOLCHAIN_PROBE>/untrusted_path_reaches_rsync_child"
+      ],
+      "name": "untrusted_path_reaches_rsync_child",
+      "output_truncated": false,
+      "return_code": 64,
+      "search_path": "<TOOLCHAIN_PROBE>/untrusted-bin:/usr/bin:/bin:/usr/sbin:/sbin",
+      "stderr": "PrivateRoom probe: a PATH-selected rsync child was invoked.\nrsync(2024): error: unexpected end of file",
+      "stdout": "",
+      "xattr_preserved": false
+    },
+    {
+      "arguments": [
+        "/usr/bin/rsync",
+        "-8aPhhE",
+        "<TOOLCHAIN_PROBE>/source/Symbols",
+        "--link-dest",
+        "<TOOLCHAIN_PROBE>/empty-link-base",
+        "<TOOLCHAIN_PROBE>/xcode_environment_preserves_copy_and_xattr"
+      ],
+      "data_preserved": true,
+      "fake_rsync_arguments": [],
+      "name": "xcode_environment_preserves_copy_and_xattr",
+      "output_truncated": false,
+      "return_code": 0,
+      "search_path": "/usr/bin:/bin:/usr/sbin:/sbin",
+      "stderr": "",
+      "stdout": "Symbols/\nSymbols/probe-symbols.txt\n             48 100%    1.90MB/s   00:00:00 (xfer#1, to-check=2/3)\nSymbols/._probe-symbols.txt\n            192 400%  109.20KB/s   00:00:00 (xfer#2, to-check=1/3)",
+      "xattr_preserved": true
+    }
+  ],
+  "tooling_checkout": "c4ed2ed62e6ceeb35b0575ce91973fc84da412d4",
+  "tooling_head": "74633382b98d5d6babb6a54b5eda9a2285bc12a4",
+  "upload_attempted": false,
+  "xcode_version": "Xcode 26.6\nBuild version 17F113",
+  "github": {
+    "run_id": 49146489546,
+    "run_url": "https://github.com/bigbadboy1010/SecureChat/actions/runs/49146489546",
+    "job_id": 151183265878,
+    "artifact_id": 16689617039,
+    "artifact_sha256": "d26eb7bd4907394c1a85edf89c00e3b1a1ad2bd9a6fc2b0e79e631b8adb56966",
+    "helper_and_merge_tree": "830b81d3b647c2ab0560334fa81ad49c517505d5",
+    "helper_sha256": "916b3f28820e21370375354e8013753b888eaa77a320ea48acbe2f47b4546b32"
+  },
+  "owner_report": {
+    "source": "Owner-provided terminal output; separate from GitHub Actions execution",
+    "date": "2026-12-13",
+    "xcode_version": "Xcode 27.0 (27A266a)",
+    "app_version": "1.5.3",
+    "build_number": "20",
+    "archive_attempt": "20261213T181312Z-archive-a8e97ce4",
+    "previous_export_failure": "Homebrew rsync 3.5.2 rejects Apple --extended-attributes in the local rsync child",
+    "system_rsync": "openrsync: protocol version 29; rsync version 2.6.9 compatible",
+    "process_path": "/usr/bin:/bin:/usr/sbin:/sbin",
+    "existing_archive_reused": true,
+    "export_attempt": "20261213T181907Z-export-de60890a",
+    "distribution_ipa_verified": true,
+    "ipa_sha256": "fc948dfc9fbf2f9ed7c7a094df0873d5e5f0e93e44a2463407a90d5664fc133d",
+    "upload_attempt": "20261213T181924Z-upload-eb182cb5",
+    "upload_log": "20261213T181924Z-a3a0e29b-upload.log",
+    "upload_command_exit": 70,
+    "upload_outcome": "Xcode reports Upload failed / Invalid Export Compliance Code; successful Apple acceptance is not confirmed",
+    "testflight_availability_confirmed": false,
+    "runtime_helper_commit": "af0144eb84be8ff160337e91ec26e6068df20746",
+    "runtime_helper_sha256": "7802e293c877b1bf6c38e4f74cf458ef9e545b2b0ff01333c292a42df9fe458e",
+    "upload_error_at": "2026-12-13T18:21:28Z",
+    "provider_error_summary": "Invalid Export Compliance Code: empty Info.plist key does not match app export compliance documentation",
+    "numeric_itms_code_in_supplied_output": null,
+    "saved_upload_status": "uncertain",
+    "saved_uploaded_at": null,
+    "saved_last_error_summary": "Command failed (exit 70); original upload log retained",
+    "upload_bytes_identical_to_verified_local_ipa_confirmed": false,
+    "retry_executed_after_failure": false
+  },
+  "app_store_connect_observation": {
+    "source": "Authenticated live App Store Connect UI read after the owner supplied the upload diagnostic",
+    "observed_date": "2026-12-13",
+    "timezone": "Europe/Vienna",
+    "app_id": "6779635165",
+    "bundle_id": "org.francois.PrivateChat",
+    "encryption_document_uploaded_on": "2026-10-20",
+    "encryption_document_status": "In Review",
+    "encryption_document_key_value_display": "-",
+    "approved_key_visible": false,
+    "german_app_description_populated": true,
+    "app_availability_countries_or_regions_displayed": 175,
+    "latest_visible_testing_version": "1.5.1",
+    "latest_visible_testing_build": "18",
+    "build_20_in_observed_latest_upload_list": false,
+    "build_20_testflight_available": false,
+    "absence_alone_proves_final_upload_state": false,
+    "metadata_changed": false,
+    "documents_changed": false,
+    "tester_permissions_changed": false,
+    "support_draft_prepared": true,
+    "support_request_sent": false,
+    "information_url": "https://appstoreconnect.apple.com/apps/6779635165/distribution/info",
+    "testflight_url": "https://appstoreconnect.apple.com/apps/6779635165/testflight/ios"
+  }
+}
