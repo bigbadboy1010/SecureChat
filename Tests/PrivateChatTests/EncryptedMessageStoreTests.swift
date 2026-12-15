@@ -1,7 +1,90 @@
+import CryptoKit
 import XCTest
 @testable import PrivateChat
 
 final class EncryptedMessageStoreTests: XCTestCase {
+    func testVersionedSnapshotPersistsDeletionAndDraftCleanupAcrossNewStoreInstances() throws {
+        let directory = try TestDirectoryFactory.make()
+        let keychain = MockKeychainStore()
+        let crypto = CryptoService()
+        let conversationID = UUID()
+        let deletedID = UUID()
+        let expiresAt = Date(timeIntervalSince1970: 2_000_000_000)
+        let snapshot = MessageStoreSnapshot(
+            conversations: [StoredConversation(conversation: Conversation(id: conversationID, title: "Retained empty chat", peerID: "sender", createdAt: expiresAt, updatedAt: expiresAt), messages: [])],
+            deletionTombstones: [MessageDeletionTombstone(senderID: "sender", messageID: deletedID, expiresAt: expiresAt)],
+            pendingDraftDeletions: [conversationID],
+            discardedLegacyDraftIDs: [conversationID],
+            pendingMessageCryptoDeletions: [MessageCryptoDeletion(messageID: deletedID, peerID: "sender")],
+            pendingPeerCryptoDeletions: ["sender"],
+            pendingAttachmentDeletions: [deletedID]
+        )
+        let writer = try EncryptedMessageStore(keychain: keychain, crypto: crypto, storageDirectoryURL: directory)
+        try writer.saveSnapshot(snapshot)
+        let reader = try EncryptedMessageStore(keychain: keychain, crypto: crypto, storageDirectoryURL: directory)
+        XCTAssertEqual(try reader.loadSnapshot(), snapshot)
+        // A compatibility history-only save must not erase the replay defense.
+        try reader.save([])
+        let reopened = try EncryptedMessageStore(keychain: keychain, crypto: crypto, storageDirectoryURL: directory)
+        XCTAssertEqual(try reopened.loadSnapshot().deletionTombstones, snapshot.deletionTombstones)
+        XCTAssertEqual(try reopened.loadSnapshot().pendingDraftDeletions, [conversationID])
+        XCTAssertEqual(try reopened.loadSnapshot().pendingMessageCryptoDeletions, snapshot.pendingMessageCryptoDeletions)
+        XCTAssertEqual(try reopened.loadSnapshot().pendingPeerCryptoDeletions, ["sender"])
+        XCTAssertEqual(try reopened.loadSnapshot().pendingAttachmentDeletions, [deletedID])
+    }
+
+    func testVersionOneSnapshotWithoutAttachmentJournalStillLoads() throws {
+        struct PreviousSnapshot: Encodable {
+            let version = 1
+            let conversations: [StoredConversation]
+            let deletionTombstones: [MessageDeletionTombstone]
+            let pendingDraftDeletions: Set<UUID>
+            let discardedLegacyDraftIDs: Set<UUID>
+            let pendingMessageCryptoDeletions: Set<MessageCryptoDeletion>
+            let pendingPeerCryptoDeletions: Set<String>
+        }
+        let directory = try TestDirectoryFactory.make()
+        let keychain = MockKeychainStore()
+        let crypto = CryptoService()
+        let key = Data(repeating: 0x24, count: 32)
+        try keychain.writeData(key, account: "local.encryptedMessageStore.key.v1")
+        let timestamp = Date(timeIntervalSince1970: 1_800_000_000)
+        let chat = StoredConversation(conversation: Conversation(title: "Before cleanup journal", peerID: nil,
+            createdAt: timestamp, updatedAt: timestamp), messages: [])
+        let previous = PreviousSnapshot(conversations: [chat], deletionTombstones: [], pendingDraftDeletions: [],
+            discardedLegacyDraftIDs: [], pendingMessageCryptoDeletions: [], pendingPeerCryptoDeletions: [])
+        let plaintext = try DateCoding.makeEncoder().encode(previous)
+        let encrypted = try crypto.encrypt(plaintext, key: SymmetricKey(data: key), aad: Data("PrivateChat/EncryptedMessageStore/v1".utf8))
+        try encrypted.write(to: directory.appendingPathComponent("messages.store"))
+        let reader = try EncryptedMessageStore(keychain: keychain, crypto: crypto, storageDirectoryURL: directory)
+        let migrated = try reader.loadSnapshot()
+        XCTAssertEqual(migrated.conversations, [chat])
+        XCTAssertTrue(migrated.pendingAttachmentDeletions.isEmpty)
+        try reader.saveSnapshot(migrated)
+        XCTAssertEqual(try reader.loadSnapshot(), migrated)
+    }
+
+    func testLegacyEncryptedArrayMigratesWithoutLosingHistory() throws {
+        let directory = try TestDirectoryFactory.make()
+        let keychain = MockKeychainStore()
+        let crypto = CryptoService()
+        let key = Data(repeating: 0x42, count: 32)
+        try keychain.writeData(key, account: "local.encryptedMessageStore.key.v1")
+        let timestamp = Date(timeIntervalSince1970: 1_800_000_000)
+        let history = [StoredConversation(conversation: Conversation(title: "Existing installation", peerID: nil, createdAt: timestamp, updatedAt: timestamp), messages: [])]
+        let oldBytes = try DateCoding.makeEncoder().encode(history)
+        let encrypted = try crypto.encrypt(oldBytes, key: SymmetricKey(data: key), aad: Data("PrivateChat/EncryptedMessageStore/v1".utf8))
+        try encrypted.write(to: directory.appendingPathComponent("messages.store"))
+        let store = try EncryptedMessageStore(keychain: keychain, crypto: crypto, storageDirectoryURL: directory)
+        var migrated = try store.loadSnapshot()
+        XCTAssertEqual(migrated.conversations, history)
+        XCTAssertTrue(migrated.deletionTombstones.isEmpty)
+        migrated.pendingDraftDeletions.insert(history[0].id)
+        try store.saveSnapshot(migrated)
+        let reader = try EncryptedMessageStore(keychain: keychain, crypto: crypto, storageDirectoryURL: directory)
+        XCTAssertEqual(try reader.loadSnapshot(), migrated)
+    }
+
     func testSaveLoadRoundTripPersistsEncryptedConversation() throws {
         let storageURL = try TestDirectoryFactory.make()
         let keychain = MockKeychainStore()

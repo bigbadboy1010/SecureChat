@@ -6,6 +6,7 @@ struct SettingsView: View {
     @State private var isConnecting = false
     @State private var showRetentionConfirmation = false
     @ObservedObject private var notifications = PrivateRoomNotifications.shared
+    @AppStorage(PrivateRoomAppearance.preferenceKey) private var appearance: PrivateRoomAppearance = .system
 
     var body: some View {
         NavigationStack {
@@ -23,6 +24,13 @@ struct SettingsView: View {
                     .padding(.vertical, 10)
                 }
                 SwiftUI.Section {
+                    Picker("Darstellung", selection: $appearance) {
+                        ForEach(PrivateRoomAppearance.allCases) { choice in
+                            Text(choice.title).tag(choice)
+                        }
+                    }
+                } header: { Text("Aussehen") }
+                SwiftUI.Section {
                     Toggle("App mit Gerätesicherheit entsperren", isOn: setting(\.requireBiometricUnlock))
                     Toggle("Nachrichten-Vorschauen verbergen", isOn: setting(\.hideMessagePreviews))
                     Toggle("Tastatur-Vorschläge reduzieren", isOn: setting(\.reduceKeyboardSuggestions))
@@ -34,12 +42,12 @@ struct SettingsView: View {
                     Text("Der Vorschau-Schutz betrifft die Chatliste und ist keine Screenshot-Sperre. PrivateRoom lässt nur die iOS-Systemtastatur zu; Vorschläge und eine bewusst verwendete Diktierfunktion bleiben Funktionen von iOS.")
                 }
                 SwiftUI.Section {
-                    Stepper("Lokale Aufbewahrungsgrenze: \(service.securityState.localMessageRetentionDays) Tage", value: retentionBinding, in: 1...365)
+                    Stepper("Manuell bereinigen: älter als \(service.securityState.localMessageRetentionDays) Tage", value: retentionBinding, in: 1...365)
                     Button {
                         showRetentionConfirmation = true
                     } label: {
                         HStack {
-                            Label("Abgelaufene lokale Nachrichten bereinigen", systemImage: "calendar.badge.minus")
+                            Label("Alte lokale Nachrichten jetzt bereinigen", systemImage: "calendar.badge.minus")
                             if service.isLocalRetentionPurgeRunning { ProgressView() }
                         }
                     }
@@ -49,9 +57,9 @@ struct SettingsView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                } header: { Text("Aufbewahrung") }
+                } header: { Text("Manuelle Bereinigung") }
                 footer: {
-                    Text("Chats und Schlüssel sind vom Cloud-Backup ausgeschlossen. Es gibt noch keinen geprüften Geräteumzug. Lokales Löschen entfernt keine Kopien bei Kontakten.")
+                    Text("Die Zeitspanne ist ein Filter für die manuelle Bereinigung. Nachrichten werden nicht automatisch nach dieser Frist gelöscht. Chats und Schlüssel sind vom Cloud-Backup ausgeschlossen. Lokales Löschen entfernt keine Kopien bei Kontakten.")
                 }
                 SwiftUI.Section {
                     LabeledContent("Modus", value: service.securityState.transportMode == .localOnly ? "Nur auf diesem Gerät" : "Online-Relay erlaubt")
@@ -145,11 +153,11 @@ struct SettingsView: View {
             .background(PrivateChatDesign.pageGradient.ignoresSafeArea())
             .navigationTitle("Privatsphäre")
             .privateChatErrorAlert(service: service)
-            .confirmationDialog("Abgelaufene Nachrichten löschen?", isPresented: $showRetentionConfirmation, titleVisibility: .visible) {
+            .confirmationDialog("Alte Nachrichten jetzt lokal löschen?", isPresented: $showRetentionConfirmation, titleVisibility: .visible) {
                 Button("Jetzt lokal bereinigen", role: .destructive) { service.purgeExpiredLocalMessages() }
                 Button("Abbrechen", role: .cancel) {}
             } message: {
-                Text("Nachrichten außerhalb der eingestellten Aufbewahrungsgrenze und zugehörige lokale Anhänge werden entfernt. Diese Aktion kann nicht rückgängig gemacht werden.")
+                Text("Nachrichten, die älter als die eingestellte Zeitspanne sind, und zugehörige lokale Anhänge werden jetzt entfernt. Diese Aktion kann nicht rückgängig gemacht werden.")
             }
         }
     }

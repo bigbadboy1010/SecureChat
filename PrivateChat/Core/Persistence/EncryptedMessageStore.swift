@@ -4,6 +4,20 @@ import Foundation
 protocol MessageStoring {
     func load() throws -> [StoredConversation]
     func save(_ conversations: [StoredConversation]) throws
+    func loadSnapshot() throws -> MessageStoreSnapshot
+    func saveSnapshot(_ snapshot: MessageStoreSnapshot) throws
+}
+
+extension MessageStoring {
+    // Older synthetic stores only exercise history. Production implements the
+    // snapshot operations below so deletion decisions never live in RAM alone.
+    func loadSnapshot() throws -> MessageStoreSnapshot {
+        MessageStoreSnapshot(conversations: try load())
+    }
+
+    func saveSnapshot(_ snapshot: MessageStoreSnapshot) throws {
+        try save(snapshot.conversations)
+    }
 }
 
 final class EncryptedMessageStore: MessageStoring {
@@ -49,14 +63,27 @@ final class EncryptedMessageStore: MessageStoring {
     }
 
     func load() throws -> [StoredConversation] {
+        try loadSnapshot().conversations
+    }
+
+    func loadSnapshot() throws -> MessageStoreSnapshot {
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            return []
+            return MessageStoreSnapshot()
         }
 
         do {
             let encryptedData = try Data(contentsOf: fileURL)
             let plaintext = try crypto.decrypt(encryptedData, key: try databaseKey(), aad: aad)
-            return try decoder.decode([StoredConversation].self, from: plaintext)
+            // Version zero stored the top-level conversation array. Its AAD
+            // and key remain unchanged so the upgrade preserves saved history.
+            if plaintext.first(where: { ![9, 10, 13, 32].contains($0) }) == 91 {
+                return MessageStoreSnapshot(conversations: try decoder.decode([StoredConversation].self, from: plaintext))
+            }
+            let snapshot = try decoder.decode(MessageStoreSnapshot.self, from: plaintext)
+            guard snapshot.version == 1 else {
+                throw PrivateChatError.persistenceFailed("Nicht unterstütztes Nachrichtenformat.")
+            }
+            return snapshot
         } catch let error as PrivateChatError {
             throw error
         } catch {
@@ -65,8 +92,17 @@ final class EncryptedMessageStore: MessageStoring {
     }
 
     func save(_ conversations: [StoredConversation]) throws {
+        var snapshot = try loadSnapshot()
+        snapshot.conversations = conversations
+        try saveSnapshot(snapshot)
+    }
+
+    func saveSnapshot(_ snapshot: MessageStoreSnapshot) throws {
         do {
-            let plaintext = try encoder.encode(conversations)
+            guard snapshot.version == 1 else {
+                throw PrivateChatError.persistenceFailed("Nicht unterstütztes Nachrichtenformat.")
+            }
+            let plaintext = try encoder.encode(snapshot)
             let encryptedData = try crypto.encrypt(plaintext, key: try databaseKey(), aad: aad)
             try durable.write(encryptedData, to: fileURL)
             try Self.excludeFromBackup(fileURL)

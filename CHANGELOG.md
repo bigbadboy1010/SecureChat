@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-13 — PrivateRoom 1.5.3 (20), remediation candidate
+
+- Updated vodozemac to 0.11.2 and patched locked ctutils, curve25519-dalek and serde_json dependencies. Added current RustSec checks and a real Cargo dependency-graph SBOM.
+- Bound native cryptographic artifacts to source/lockfile hashes and rebuilt them in macOS CI before simulator and Release validation.
+- Separated user-message and receipt capacity, cleaned completed receipt journals after durable relay acknowledgement, preserved identical encrypted retries and freed peer sessions on explicit deletion.
+- Moved delivery and debounced draft persistence into the service lifecycle. Added revision guards, atomic history/deletion tombstones and retryable draft/crypto cleanup journals.
+- Load sensitive history/Olm state after unlock; release it on a successful lock, while retaining failed persistence state for safe recovery.
+- Added message-targeted search, date sections, viewport-aware read/scroll behavior, adaptive iPad navigation, system/light/dark appearance and clearer contact verification. Began DE/EN/FR string-catalog coverage; localization is not yet complete.
+- Added Rust, Swift lifecycle and release-tooling regressions; native rendering evidence and exact-commit validation are tracked in [the remediation report](Docs/REMEDIATION-2026-12-13.md).
+- Existing release/distribution gates remain closed. No relay deployment or tester distribution is part of this source update.
+
 ## 2026-09-19 — Readable chat bubbles and encrypted attachments
 
 - Increased chat-bubble contrast with explicit light foregrounds, brighter

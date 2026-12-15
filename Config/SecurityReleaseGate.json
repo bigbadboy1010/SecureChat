@@ -3,12 +3,15 @@
   "uploadAllowed": false,
   "stagingUpload": {
     "ownerAuthorized": true,
-    "ownerRequestDate": "2026-10-18",
-    "build": 19,
+    "ownerRequestDate": "2026-12-13",
+    "build": 20,
     "testerDistributionAllowed": false,
-    "lastAttemptDate": "2026-10-18",
-    "lastAttemptResult": "rejected-by-apple-export-compliance-code-90592",
-    "scope": "Upload candidate 1.5.2 (19) to App Store Connect on the owner's explicit request. No security, ANSSI or Apple export-compliance approval is asserted."
+    "scope": "The owner explicitly requested uploading the new technically validated build for TestFlight testing on 13 December 2026. This authorizes staging build 1.5.3 (20) with truthful encryption declarations; it does not assert completed Apple compliance or security acceptance.",
+    "previousAttempt": {
+      "build": 19,
+      "date": "2026-10-18",
+      "result": "rejected-by-apple-export-compliance-code-90592"
+    }
   },
   "reason": "Forward Secrecy must be accepted before TestFlight. Olm integration is implemented; review, real-device interoperability, coordinated relay rollout and Apple's new encryption declaration remain release gates.",
   "checks": {
@@ -17,5 +20,19 @@
     "realDeviceInteroperabilityCompleted": false,
     "productionRelayRolloutCompleted": false,
     "encryptionDeclarationCompleted": false
+  },
+  "ownerTestFlightRequest": {
+    "date": "2026-12-13",
+    "version": "1.5.3",
+    "build": 20,
+    "requested": true,
+    "condition": "Technically validated build and actual Apple/TestFlight eligibility; no fabricated approval or encryption code."
+  },
+  "encryptionDocumentationStatus": {
+    "checkedAt": "2026-12-13",
+    "source": "App Store Connect live UI",
+    "documentPresent": true,
+    "appleStatus": "In Review",
+    "approvedCodeVisible": false
   }
 }

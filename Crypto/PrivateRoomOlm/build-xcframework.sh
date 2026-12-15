@@ -19,3 +19,6 @@ xcodebuild -create-xcframework \
     -library "$bridge/target/universal-sim/libprivateroom_olm.a" -headers "$bridge/include" \
     -output "$output"
 find "$output" -type f -exec shasum -a 256 {} \;
+if [ "$output" = "$repo/Vendor/PrivateRoomOlm.xcframework" ]; then
+    python3 "$repo/scripts/crypto-artifacts.py" record
+fi

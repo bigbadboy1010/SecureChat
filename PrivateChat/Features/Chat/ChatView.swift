@@ -8,6 +8,10 @@ import UniformTypeIdentifiers
 struct ChatView: View {
     @ObservedObject var service: ConversationService
     let storedConversation: StoredConversation
+    var initialMessageID: UUID? = nil
+    var initialSearchQuery: String = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var draft = ""
     @State private var messageSearchText = ""
@@ -21,10 +25,15 @@ struct ChatView: View {
     @State private var mediaErrorMessage: String?
     @State private var previewAttachment: ChatAttachment?
     @State private var isSending = false
-    @State private var sendTask: Task<Void, Never>?
     @State private var mediaLoadTask: Task<Void, Never>?
     @State private var viewUserSessionID: UUID?
     @State private var inboxObservationToken: UUID?
+    @State private var draftRevision: UUID?
+    @State private var visibleReadTask: Task<Void, Never>?
+    @State private var visibleMessageIDs: Set<UUID> = []
+    @State private var isNearBottom = true
+    @State private var isViewActive = false
+    @State private var highlightedMessageID: UUID?
 
     private var currentConversation: StoredConversation {
         service.conversations.first { $0.id == storedConversation.id } ?? storedConversation
@@ -72,6 +81,10 @@ struct ChatView: View {
         messageSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
     }
 
+    private var isPresentingOverlay: Bool {
+        showDetails || selectedMessage != nil || showCamera || showDocumentPicker || previewAttachment != nil
+    }
+
     private var legacyDraftStorageKey: String {
         "PrivateChat.Draft.\(currentConversation.id.uuidString)"
     }
@@ -93,53 +106,130 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if highlightedMessageID != nil, !initialSearchQuery.isEmpty {
+                HStack(spacing: 12) {
+                    Label("Suchtreffer", systemImage: "magnifyingglass")
+                    Text(initialSearchQuery).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Button {
+                        highlightedMessageID = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel("Suchtreffer-Markierung schließen")
+                }
+                .font(.footnote)
+                .padding(.horizontal)
+                .background(PrivateChatDesign.canvasHigh)
+            }
             ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 10) {
-                        if currentConversation.messages.isEmpty {
-                            EmptyChatState(
-                                isPeerConversation: isPeerConversation,
-                                peerTrustState: peerTrustState,
-                                isRelayAllowed: service.securityState.transportMode == .relayAllowed
-                            )
-                                .padding(.top, 80)
-                        } else if displayedMessages.isEmpty {
-                            EmptySearchState(query: messageSearchText)
-                                .padding(.top, 80)
-                        }
+                GeometryReader { viewport in
+                    ScrollView {
+                        LazyVStack(spacing: 10) {
+                            if currentConversation.messages.isEmpty {
+                                EmptyChatState(
+                                    isPeerConversation: isPeerConversation,
+                                    peerTrustState: peerTrustState,
+                                    isRelayAllowed: service.securityState.transportMode == .relayAllowed
+                                )
+                                .padding(.top, 48)
+                            } else if displayedMessages.isEmpty {
+                                EmptySearchState(query: messageSearchText).padding(.top, 48)
+                            }
 
-                        ForEach(displayedMessages) { message in
-                            MessageBubble(
-                                service: service,
-                                conversationID: currentConversation.id,
-                                message: message,
-                                isLocalNote: !isPeerConversation,
-                                onShowDetails: { selectedMessage = message },
-                                onPreviewAttachment: { previewAttachment = $0 }
-                            )
-                            .id(message.id)
+                            ForEach(ChatPresentationPolicy.days(messages: displayedMessages)) { section in
+                                Section {
+                                    ForEach(section.messages) { message in
+                                        MessageBubble(
+                                            service: service,
+                                            conversationID: currentConversation.id,
+                                            message: message,
+                                            isLocalNote: !isPeerConversation,
+                                            onShowDetails: { selectedMessage = message },
+                                            onPreviewAttachment: { previewAttachment = $0 }
+                                        )
+                                        .padding(4)
+                                        .background(highlightedMessageID == message.id ? PrivateChatDesign.brandCyan.opacity(0.14) : Color.clear,
+                                                    in: RoundedRectangle(cornerRadius: 22))
+                                        .background {
+                                            GeometryReader { messageGeometry in
+                                                Color.clear.preference(key: ChatMessageFramesPreference.self,
+                                                    value: [message.id: messageGeometry.frame(in: .named(currentConversation.id))])
+                                            }
+                                        }
+                                        .id(message.id)
+                                    }
+                                } header: {
+                                    Text(section.day, format: .dateTime.weekday(.wide).day().month(.wide).year())
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(PrivateChatDesign.textSecondary)
+                                        .padding(.vertical, 12)
+                                        .accessibilityAddTraits(.isHeader)
+                                }
+                            }
+                            Color.clear.frame(height: 1)
+                                .background {
+                                    GeometryReader { bottom in
+                                        Color.clear.preference(key: ChatBottomPreference.self,
+                                            value: bottom.frame(in: .named(currentConversation.id)).maxY)
+                                    }
+                                }
+                                .id("chat-bottom")
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 14)
+                        .frame(maxWidth: 760)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .coordinateSpace(name: currentConversation.id)
+                    .onPreferenceChange(ChatBottomPreference.self) { bottom in
+                        isNearBottom = ChatPresentationPolicy.isNearBottom(bottom: bottom, viewportHeight: viewport.size.height)
+                    }
+                    .onPreferenceChange(ChatMessageFramesPreference.self) { frames in
+                        let visible = Set(frames.compactMap { id, frame in
+                            ChatPresentationPolicy.isVisible(frame, viewportHeight: viewport.size.height) ? id : nil
+                        })
+                        updateVisibleMessages(visible)
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if !isNearBottom && !isMessageSearchActive {
+                            Button {
+                                highlightedMessageID = nil
+                                scrollToBottom(proxy: proxy)
+                            } label: {
+                                Label(service.unreadCount(for: currentConversation.id) > 0
+                                      ? "\(service.unreadCount(for: currentConversation.id)) ungelesen" : "Neueste Nachrichten",
+                                      systemImage: "arrow.down")
+                                    .font(.subheadline.weight(.semibold))
+                                    .padding(.horizontal, 16)
+                                    .frame(minHeight: 44)
+                                    .background(PrivateChatDesign.canvasElevated, in: Capsule())
+                                    .overlay(Capsule().stroke(PrivateChatDesign.subtleBorder))
+                            }
+                            .buttonStyle(.plain)
+                            .padding(16)
                         }
                     }
-                    .padding(.horizontal)
-                    .padding(.vertical, 14)
+                    .onChange(of: currentConversation.messages.last?.id) { _ in
+                        guard ChatPresentationPolicy.shouldFollowNewMessage(isNearBottom: isNearBottom,
+                                isSearching: isMessageSearchActive, hasSearchDestination: highlightedMessageID != nil) else { return }
+                        scheduleScroll(proxy: proxy, target: nil)
+                    }
+                    .task(id: currentConversation.id) {
+                        guard !Task.isCancelled else { return }
+                        if viewUserSessionID == nil { viewUserSessionID = service.currentUserSessionID }
+                        restoreDraftIfAvailable()
+                        highlightedMessageID = initialMessageID
+                        scheduleScroll(proxy: proxy, target: initialMessageID)
+                    }
                 }
                 .background(PrivateChatDesign.pageGradient)
-                .task(id: currentConversation.messages.last?.id) {
-                    scheduleDeferredScrollAndRead(proxy: proxy)
-                }
-                .task(id: currentConversation.id) {
-                    guard !Task.isCancelled else { return }
-                    if viewUserSessionID == nil { viewUserSessionID = service.currentUserSessionID }
-                    restoreDraftIfAvailable()
-                    deferMarkConversationRead()
-                    guard isMessageSearchActive == false else { return }
-                    scrollToBottom(proxy: proxy, animated: false)
-                }
             }
 
             composer
         }
         .onAppear {
+            isViewActive = true
             viewUserSessionID = service.currentUserSessionID
             if inboxObservationToken == nil {
                 inboxObservationToken = service.beginObservingChat(conversationID: storedConversation.id)
@@ -198,13 +288,24 @@ struct ChatView: View {
             let sessionID = viewUserSessionID
             mediaLoadTask = Task { await loadLibraryItem(item, sessionID: sessionID) }
         }
+        .onChange(of: scenePhase) { phase in
+            guard phase != .active else { return }
+            persistDraftValue(draft)
+            visibleReadTask?.cancel()
+            visibleReadTask = nil
+        }
+        .onChange(of: service.draftRevision(conversationID: currentConversation.id)) { revision in
+            guard draftRevision != nil, revision != draftRevision else { return }
+            draftRevision = revision
+            draft = ""
+        }
+        .onChange(of: isPresentingOverlay) { _ in scheduleVisibleRead() }
         .onDisappear {
+            isViewActive = false
             service.endObservingChat(inboxObservationToken)
             inboxObservationToken = nil
             persistDraftValue(draft)
-            sendTask?.cancel()
             mediaLoadTask?.cancel()
-            sendTask = nil
             mediaLoadTask = nil
             pendingMedia = nil
             showCamera = false
@@ -213,8 +314,11 @@ struct ChatView: View {
             viewUserSessionID = nil
             scrollUpdateTask?.cancel()
             scrollUpdateTask = nil
-            deferMarkConversationRead()
+            visibleReadTask?.cancel()
+            visibleReadTask = nil
+            visibleMessageIDs = []
         }
+        .privateChatErrorAlert(service: service, isActive: isViewActive && !isPresentingOverlay)
     }
 
     private var composer: some View {
@@ -316,6 +420,7 @@ struct ChatView: View {
             }
             .padding(.horizontal)
             .padding(.bottom, 10)
+            .frame(maxWidth: 760)
         }
         .background(.ultraThinMaterial)
         .overlay(alignment: .top) {
@@ -374,30 +479,26 @@ struct ChatView: View {
 
     private func sendDraft() {
         guard canSend else { return }
-        let sessionID = viewUserSessionID
         let body = draft
         let media = pendingMedia
         let conversationID = currentConversation.id
         isSending = true
-        sendTask = Task {
-            defer { isSending = false }
-            let accepted: Bool
-            if let media {
-                accepted = await service.sendAttachment(
-                    conversationID: conversationID,
-                    body: body,
-                    data: media.data,
-                    kind: media.kind,
-                    fileName: media.fileName,
-                    mimeType: media.mimeType
-                )
-            } else {
-                accepted = await service.sendMessage(conversationID: conversationID, body: body)
-            }
-            guard accepted, !Task.isCancelled, service.isCurrentUserSession(sessionID) else { return }
-            if draft == body { updateDraft("", persist: true) }
-            if pendingMedia?.id == media?.id { pendingMedia = nil }
+        defer { isSending = false }
+        let accepted: Bool
+        if let media {
+            accepted = service.enqueueAttachment(
+                conversationID: conversationID, body: body, data: media.data,
+                kind: media.kind, fileName: media.fileName, mimeType: media.mimeType
+            )
+        } else {
+            accepted = service.enqueueMessage(conversationID: conversationID, body: body)
         }
+        guard accepted else { persistDraftValue(body); return }
+        draftRevision = service.draftRevision(conversationID: conversationID)
+        draft = ""
+        pendingMedia = nil
+        highlightedMessageID = nil
+        isNearBottom = true
     }
 
     @MainActor
@@ -505,6 +606,7 @@ struct ChatView: View {
     }
 
     private func restoreDraftIfAvailable() {
+        draftRevision = service.draftRevision(conversationID: currentConversation.id)
         guard draft.isEmpty else { return }
         let legacyValue = UserDefaults.standard.string(forKey: legacyDraftStorageKey)
         let restoredDraft = service.loadDraft(conversationID: currentConversation.id, legacyUserDefaultsValue: legacyValue) {
@@ -518,59 +620,87 @@ struct ChatView: View {
         guard draft != newValue else { return }
         draft = newValue
         if persist {
-            persistDraftValue(newValue)
+            scheduleDraftPersistence(newValue)
         }
     }
 
+    private func scheduleDraftPersistence(_ value: String) {
+        guard service.isCurrentUserSession(viewUserSessionID), let draftRevision else { return }
+        _ = service.stageDraft(value, conversationID: currentConversation.id, expectedRevision: draftRevision)
+    }
+
     private func persistDraftValue(_ value: String) {
-        guard service.isCurrentUserSession(viewUserSessionID) else { return }
+        guard service.isCurrentUserSession(viewUserSessionID), let draftRevision else { return }
         let trimmedDraft = value.trimmingCharacters(in: .whitespacesAndNewlines)
         let committed: Bool
         if trimmedDraft.isEmpty {
-            committed = service.deleteDraft(conversationID: currentConversation.id)
+            committed = service.deleteDraft(conversationID: currentConversation.id, expectedRevision: draftRevision)
         } else {
-            committed = service.saveDraft(value, conversationID: currentConversation.id)
+            committed = service.saveDraft(value, conversationID: currentConversation.id, expectedRevision: draftRevision)
         }
         if committed { UserDefaults.standard.removeObject(forKey: legacyDraftStorageKey) }
     }
 
     private func scrollToBottom(proxy: ScrollViewProxy, animated: Bool = true) {
-        guard let lastID = currentConversation.messages.last?.id else { return }
-        if animated {
-            withAnimation(.easeOut(duration: 0.22)) { proxy.scrollTo(lastID, anchor: .bottom) }
+        if animated && !reduceMotion {
+            withAnimation(.easeOut(duration: 0.22)) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
         } else {
-            proxy.scrollTo(lastID, anchor: .bottom)
+            proxy.scrollTo("chat-bottom", anchor: .bottom)
         }
     }
 
-    private func scheduleDeferredScrollAndRead(proxy: ScrollViewProxy) {
-        guard isMessageSearchActive == false else { return }
+    private func scheduleScroll(proxy: ScrollViewProxy, target: UUID?) {
         let sessionID = viewUserSessionID
         let conversationID = currentConversation.id
-        let lastMessageID = currentConversation.messages.last?.id
         scrollUpdateTask?.cancel()
         scrollUpdateTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 80_000_000)
-            guard Task.isCancelled == false else { return }
-            guard service.isCurrentUserSession(sessionID) else { return }
-            guard currentConversation.id == conversationID else { return }
-            if let lastMessageID {
-                withAnimation(.easeOut(duration: 0.22)) {
-                    proxy.scrollTo(lastMessageID, anchor: .bottom)
-                }
+            do { try await Task.sleep(nanoseconds: 80_000_000) }
+            catch { return }
+            guard !Task.isCancelled, isViewActive, service.isCurrentUserSession(sessionID),
+                  currentConversation.id == conversationID else { return }
+            if let target, currentConversation.messages.contains(where: { $0.id == target }) {
+                proxy.scrollTo(target, anchor: .center)
+            } else if !isMessageSearchActive {
+                scrollToBottom(proxy: proxy, animated: false)
             }
-            service.markConversationRead(id: conversationID)
         }
     }
 
-    private func deferMarkConversationRead() {
+    private func updateVisibleMessages(_ ids: Set<UUID>) {
+        guard visibleMessageIDs != ids else { return }
+        visibleMessageIDs = ids
+        scheduleVisibleRead()
+    }
+
+    private func scheduleVisibleRead() {
+        visibleReadTask?.cancel()
+        guard isViewActive, scenePhase == .active, !isPresentingOverlay else { return }
+        let incomingIDs = Set(currentConversation.messages.filter {
+            visibleMessageIDs.contains($0.id) && $0.isIncoming && $0.readAt == nil
+        }.map(\.id))
+        guard !incomingIDs.isEmpty else { return }
         let conversationID = currentConversation.id
         let sessionID = viewUserSessionID
-        DispatchQueue.main.async {
-            guard service.isCurrentUserSession(sessionID) else { return }
-            service.markConversationRead(id: conversationID)
+        visibleReadTask = Task { @MainActor in
+            do { try await Task.sleep(nanoseconds: 200_000_000) }
+            catch { return }
+            guard !Task.isCancelled, isViewActive, scenePhase == .active, !isPresentingOverlay,
+                  service.isCurrentUserSession(sessionID) else { return }
+            service.markMessagesRead(ids: incomingIDs.intersection(visibleMessageIDs), conversationID: conversationID)
         }
     }
+}
+
+private struct ChatMessageFramesPreference: PreferenceKey {
+    static var defaultValue: [UUID: CGRect] { [:] }
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}
+
+private struct ChatBottomPreference: PreferenceKey {
+    static var defaultValue: CGFloat { .infinity }
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = min(value, nextValue()) }
 }
 
 private struct EmptyChatState: View {
@@ -663,7 +793,7 @@ private struct MessageBubble: View {
                     if message.isStarred {
                         Label("Markiert", systemImage: "star.fill")
                             .font(.caption2)
-                            .foregroundStyle(message.isIncoming ? Color.orange : Color.white.opacity(0.86))
+                            .foregroundStyle(PrivateChatDesign.brandPurple)
                     }
 
                     if let attachment = message.attachment {
@@ -687,7 +817,7 @@ private struct MessageBubble: View {
                 .background(bubbleBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(message.isIncoming ? Color.white.opacity(0.16) : statusTint.opacity(0.35), lineWidth: 1)
+                        .stroke(message.isIncoming ? PrivateChatDesign.subtleBorder : statusTint.opacity(0.35), lineWidth: 1)
                 }
                 .contextMenu {
                     Button {

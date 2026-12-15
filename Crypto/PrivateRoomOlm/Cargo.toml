@@ -9,7 +9,7 @@ publish = false
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-vodozemac = { version = "=0.11.1", default-features = false, features = ["low-level-api"] }
+vodozemac = { version = "=0.11.2", default-features = false, features = ["low-level-api"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 zeroize = "1"

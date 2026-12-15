@@ -1,5 +1,7 @@
 # PrivateRoom next beta: forward-secrecy integration
 
+> Historical implementation record from 18 October 2026. The current source candidate is **1.5.3 (20)** with **vodozemac 0.11.2** and the lifecycle corrections in the [13 December remediation report](REMEDIATION-2026-12-13.md). The owner has authorized its technically validated TestFlight upload; actual Apple processing and tester availability are tracked in the [current release record](RELEASE-1.5.3-TESTFLIGHT.md). The build-19 version, dependency and authorization statements below describe their original date. See [current relay compatibility](RELAY-1.5.3-COMPATIBILITY.md) before attempting a remote test. In particular, the prepared 0.3 server enforces recipient consent in production for protocol-2/3 traffic as well: the historical mixed-client sentence below is not a verified compatibility promise for build 18.
+
 **Unreleased development candidate 1.5.2 (19). No TestFlight upload is authorized until the security release gate is satisfied.** Last distributed 1.5.1 (18) does not gain forward secrecy from these source changes. Both devices must update; existing recorded protocol-2 traffic cannot be protected retroactively.
 
 ## Protocol

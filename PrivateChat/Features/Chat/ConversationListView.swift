@@ -12,15 +12,15 @@ private enum ConversationFilter: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .active:
-            return "Aktiv"
+            return String(localized: "Aktiv")
         case .unread:
-            return "Ungelesen"
+            return String(localized: "Ungelesen")
         case .starred:
-            return "Markiert"
+            return String(localized: "Markiert")
         case .muted:
-            return "Stumm"
+            return String(localized: "Stumm")
         case .archived:
-            return "Archiv"
+            return String(localized: "Archiv")
         }
     }
 
@@ -51,6 +51,7 @@ struct ConversationListView: View {
     @State private var showPairingSheet = false
     @State private var pendingDeletionIDs: [UUID] = []
     @State private var isConnecting = false
+    @State private var selectedTarget: ChatNavigationTarget?
 
     private var isSearchActive: Bool {
         searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
@@ -75,14 +76,14 @@ struct ConversationListView: View {
             let needle = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard needle.isEmpty == false else { return true }
             return storedConversation.conversation.title.localizedCaseInsensitiveContains(needle)
-                || storedConversation.messages.contains { $0.body.localizedCaseInsensitiveContains(needle) }
+                || ChatPresentationPolicy.search(messages: storedConversation.messages, query: needle) != nil
                 || (service.peerDisplayName(for: storedConversation.conversation.peerID)?.localizedCaseInsensitiveContains(needle) ?? false)
         }
     }
 
     var body: some View {
-        NavigationStack {
-            List {
+        NavigationSplitView {
+            List(selection: $selectedTarget) {
                 SwiftUI.Section {
                     roomHeader
                         .listRowSeparator(.hidden)
@@ -100,10 +101,9 @@ struct ConversationListView: View {
                         }
                     } else {
                         ForEach(visibleConversations) { storedConversation in
-                            NavigationLink {
-                                ChatView(service: service, storedConversation: storedConversation)
-                            } label: {
-                                ConversationRow(service: service, storedConversation: storedConversation)
+                            NavigationLink(value: destination(for: storedConversation)) {
+                                ConversationRow(service: service, storedConversation: storedConversation,
+                                    searchResult: ChatPresentationPolicy.search(messages: storedConversation.messages, query: searchText))
                             }
                             .contextMenu {
                                 Button {
@@ -174,6 +174,7 @@ struct ConversationListView: View {
                 }
             }
             .listStyle(.plain)
+            .navigationSplitViewColumnWidth(min: 280, ideal: 360, max: 440)
             .scrollContentBackground(.hidden)
             .background(PrivateChatDesign.pageGradient.ignoresSafeArea())
             .navigationTitle("Chats")
@@ -232,68 +233,84 @@ struct ConversationListView: View {
             } message: {
                 Text("Der Verlauf und lokale Anhänge werden von diesem Gerät entfernt. Bereits erhaltene Kopien bei Kontakten werden nicht gelöscht.")
             }
-            .privateChatErrorAlert(service: service)
+            .privateChatErrorAlert(service: service, isActive: selectedTarget == nil && !showCreateSheet && !showPairingSheet)
+        } detail: {
+            NavigationStack {
+                if let selectedTarget,
+                   let stored = service.conversations.first(where: { $0.id == selectedTarget.conversationID }) {
+                    ChatView(service: service, storedConversation: stored,
+                             initialMessageID: selectedTarget.messageID, initialSearchQuery: selectedTarget.searchQuery)
+                        .id(selectedTarget)
+                } else {
+                    VStack(spacing: 16) {
+                        PrivateRoomMark().frame(width: 84, height: 84)
+                        Text("Dein privater Raum").font(.title2.weight(.semibold))
+                        Text("Wähle einen Chat oder beginne ein neues Gespräch.")
+                            .font(.subheadline)
+                            .foregroundStyle(PrivateChatDesign.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(PrivateChatDesign.pageGradient)
+                }
+            }
+        }
+        .navigationSplitViewStyle(.balanced)
+        .onChange(of: service.conversations.map(\.id)) { ids in
+            if let selectedTarget, !ids.contains(selectedTarget.conversationID) { self.selectedTarget = nil }
         }
     }
 
+    private func destination(for conversation: StoredConversation) -> ChatNavigationTarget {
+        let result = ChatPresentationPolicy.search(messages: conversation.messages, query: searchText)
+        return ChatNavigationTarget(conversationID: conversation.id, messageID: result?.messageID,
+                                    searchQuery: result == nil ? "" : searchText)
+    }
+
     private var roomHeader: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                PrivateRoomMark().frame(width: 38, height: 38)
+                Image(systemName: service.securityState.transportMode == .localOnly ? "pause.circle" : "network")
+                    .foregroundStyle(PrivateChatDesign.brandCyan)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("DEIN PRIVATER RAUM")
-                        .font(.caption2.weight(.bold))
-                        .tracking(1.4)
-                        .foregroundStyle(PrivateChatDesign.brandCyan)
-                    Text("Für Gespräche. Für dich.")
-                        .font(.headline)
-                        .foregroundStyle(PrivateChatDesign.textPrimary)
+                    Text(service.securityState.transportMode == .localOnly ? "Nur auf diesem Gerät" : "Verbindung aktiviert")
+                        .font(.subheadline.weight(.semibold))
+                    if service.securityState.transportMode == .relayAllowed {
+                        Text("Abruf bei geöffneter, entsperrter App")
+                            .font(.caption)
+                            .foregroundStyle(PrivateChatDesign.textSecondary)
+                    }
                 }
                 Spacer(minLength: 0)
+                if service.securityState.transportMode == .localOnly {
+                    Button {
+                        guard !isConnecting else { return }
+                        isConnecting = true
+                        Task {
+                            _ = await service.enablePrivateRoomRelay()
+                            isConnecting = false
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isConnecting { ProgressView() }
+                            Text(isConnecting ? "Verbindung wird aufgebaut …" : "Verbinden")
+                        }
+                        .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(isConnecting)
+                }
             }
-            if service.securityState.transportMode == .localOnly {
-                Text("Aktuell nur lokal. Verbinde den Relay, wenn du mit verifizierten Kontakten kommunizieren möchtest.")
-                    .font(.subheadline)
-                    .foregroundStyle(PrivateChatDesign.textSecondary)
-                Button {
-                    guard isConnecting == false else { return }
-                    isConnecting = true
-                    Task {
-                        _ = await service.enablePrivateRoomRelay()
-                        isConnecting = false
-                    }
-                } label: {
-                    HStack(spacing: 10) {
-                        if isConnecting { ProgressView() } else { Image(systemName: "network") }
-                        Text(isConnecting ? "Verbindung wird eingerichtet …" : "PrivateRoom verbinden")
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(PrivateChatDesign.canvasBase)
-                    .frame(maxWidth: .infinity, minHeight: 46)
-                    .background(PrivateChatDesign.brandCyan, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(isConnecting)
-            } else {
-                Label("Relay-Modus aktiviert", systemImage: "network")
+            if service.securityState.transportMode == .relayAllowed && service.relayConnectivityStatus.state != .healthy {
+                Label(service.relayConnectivityStatus.localizedStateTitle, systemImage: "exclamationmark.triangle")
                     .font(.caption)
-                    .foregroundStyle(PrivateChatDesign.textSecondary)
-                if service.pendingOutboxCount() > 0 {
-                    Label("\(service.pendingOutboxCount()) Nachricht(en) noch ausstehend", systemImage: "clock")
-                        .font(.caption)
-                        .foregroundStyle(PrivateChatDesign.warning)
-                }
-                if let summary = service.lastRelaySyncSummary {
-                    Text("Zuletzt abgerufen: \(summary.receivedAt.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.caption)
-                        .foregroundStyle(PrivateChatDesign.textSecondary)
-                }
-                Text("Nachrichten werden abgerufen, während die App geöffnet ist.")
+                    .foregroundStyle(PrivateChatDesign.warning)
+            }
+            if service.pendingOutboxCount() > 0 {
+                Label("\(service.pendingOutboxCount()) Nachricht(en) noch ausstehend", systemImage: "clock")
                     .font(.caption)
-                    .foregroundStyle(PrivateChatDesign.textSecondary)
+                    .foregroundStyle(PrivateChatDesign.warning)
             }
         }
-        .privateChatGlassCard(padding: 20, cornerRadius: 24)
         .padding(.vertical, 6)
     }
 
@@ -325,6 +342,7 @@ struct ConversationListView: View {
                 }
             }
             .navigationTitle("Neuer Chat")
+            .privateChatErrorAlert(service: service)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Abbrechen") { showCreateSheet = false }
@@ -332,10 +350,11 @@ struct ConversationListView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Erstellen") {
                         let peerID = selectedPeerID.isEmpty ? nil : selectedPeerID
-                        guard service.createConversation(title: newConversationTitle, peerID: peerID) != nil else { return }
+                        guard let id = service.createConversation(title: newConversationTitle, peerID: peerID) else { return }
                         newConversationTitle = ""
                         selectedPeerID = ""
                         showCreateSheet = false
+                        selectedTarget = ChatNavigationTarget(conversationID: id)
                     }
                     .disabled(newConversationTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
@@ -494,6 +513,7 @@ private struct OutboxRetrySummaryRow: View {
 private struct ConversationRow: View {
     @ObservedObject var service: ConversationService
     let storedConversation: StoredConversation
+    var searchResult: ChatSearchResult? = nil
 
     private var unreadCount: Int {
         service.unreadCount(for: storedConversation.id)
@@ -523,12 +543,14 @@ private struct ConversationRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            ZStack(alignment: .topTrailing) {
+            ZStack {
                 Circle()
                     .fill(peerTint.opacity(0.14))
                     .frame(width: 44, height: 44)
                 Image(systemName: peerIcon)
                     .foregroundStyle(peerTint)
+            }
+            .overlay(alignment: .topTrailing) {
                 if unreadCount > 0 {
                     Circle()
                         .fill(Color.red)
@@ -560,9 +582,21 @@ private struct ConversationRow: View {
                             .foregroundStyle(.white)
                     }
                     Spacer()
-                    Text(storedConversation.conversation.updatedAt, style: .time)
+                    Text(activityDate)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                }
+
+                if let searchResult {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("\(searchResult.matchingMessageCount) Treffer · zum neuesten springen", systemImage: "magnifyingglass")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(PrivateChatDesign.brandCyan)
+                        Text(service.securityState.hideMessagePreviews ? "Suchtreffer verborgen" : searchResult.preview)
+                            .font(.subheadline)
+                            .lineLimit(2)
+                            .foregroundStyle(PrivateChatDesign.textSecondary)
+                    }
                 }
 
                 HStack(spacing: 6) {
@@ -584,6 +618,7 @@ private struct ConversationRow: View {
                                         lastMessage.status == .failed ? "Lokaler Fehler" : "Lokal gespeichert",
                                         systemImage: lastMessage.status == .failed ? "exclamationmark.triangle" : "lock.doc"
                                     )
+                                    .labelStyle(.iconOnly)
                                 } else {
                                     Label(lastMessage.status.localizedTitle, systemImage: lastMessage.status.systemImageName)
                                         .labelStyle(.iconOnly)
@@ -615,6 +650,12 @@ private struct ConversationRow: View {
         .padding(.vertical, 8)
         .padding(.horizontal, 2)
         .privateChatGlassCard(padding: 10, cornerRadius: 20, highlighted: unreadCount > 0)
+    }
+
+    private var activityDate: String {
+        let date = storedConversation.conversation.updatedAt
+        if Calendar.current.isDateInToday(date) { return date.formatted(date: .omitted, time: .shortened) }
+        return date.formatted(date: .abbreviated, time: .omitted)
     }
 
     private func statusColor(for status: MessageDeliveryStatus) -> Color {

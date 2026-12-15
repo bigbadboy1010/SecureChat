@@ -16,6 +16,7 @@ final class AppContainer: ObservableObject {
     private var isInBackground = false
     private var enrollmentTask: Task<Void, Never>?
     private var criticalFailureSubscription: AnyCancellable?
+    private var criticalFailureLockTask: Task<Void, Never>?
 
     var canUnlock: Bool {
         hasCriticalStartupFailure == false
@@ -32,12 +33,11 @@ final class AppContainer: ObservableObject {
         self.startupErrorMessage = startupErrorMessage
         self.hasCriticalStartupFailure = hasCriticalStartupFailure
         self.isUnlocked = false
-        conversationService.endUserSession()
+        conversationService.suspendSensitiveState()
         criticalFailureSubscription = conversationService.$criticalSessionFailure
             .compactMap { $0 }
             .sink { [weak self] failure in
-                self?.lock()
-                self?.startupErrorMessage = failure
+                self?.handleCriticalFailure(failure)
             }
     }
 
@@ -77,7 +77,9 @@ final class AppContainer: ObservableObject {
                 attachmentStore: attachmentStore,
                 forwardSecretStore: try EncryptedForwardSecretStore(keychain: keychain)
             )
-            guard service.load() else {
+            // Read only the unlock policy before authentication. Conversation
+            // history and Olm pickles are loaded by prepareUserSession().
+            guard service.loadSecurityConfiguration() else {
                 throw PrivateChatError.persistenceFailed(
                     service.lastErrorMessage ?? "Sicherheitszustand konnte nicht geladen werden"
                 )
@@ -104,7 +106,6 @@ final class AppContainer: ObservableObject {
                 transportCoordinator: transportCoordinator,
                 forwardSecretStore: InMemoryForwardSecretStore()
             )
-            service.load()
             return AppContainer(
                 conversationService: service,
                 biometricGate: biometricGate,
@@ -130,11 +131,12 @@ final class AppContainer: ObservableObject {
         }
 
         if conversationService.securityState.requireBiometricUnlock == false {
-            guard conversationService.beginUserSession() else {
-                startupErrorMessage = conversationService.criticalSessionFailure
+            guard conversationService.prepareUserSession() else {
+                startupErrorMessage = conversationService.criticalSessionFailure ?? conversationService.lastErrorMessage
                 return
             }
             isUnlocked = true
+            startupErrorMessage = nil
             enrollAfterUnlock()
             return
         }
@@ -142,8 +144,8 @@ final class AppContainer: ObservableObject {
         do {
             try await biometricGate.unlock(reason: "PrivateRoom entsperren")
             guard unlockRequestID == requestID, isInBackground == false, Task.isCancelled == false else { return }
-            guard conversationService.beginUserSession() else {
-                startupErrorMessage = conversationService.criticalSessionFailure
+            guard conversationService.prepareUserSession() else {
+                startupErrorMessage = conversationService.criticalSessionFailure ?? conversationService.lastErrorMessage
                 return
             }
             isUnlocked = true
@@ -157,14 +159,34 @@ final class AppContainer: ObservableObject {
     }
 
     func lock() {
+        invalidatePresentedSession()
+        conversationService.suspendSensitiveState()
+    }
+
+    private func invalidatePresentedSession() {
         unlockRequestID = nil
         isUnlocking = false
         isUnlocked = false
         biometricGate.cancel()
-        conversationService.endUserSession()
         enrollmentTask?.cancel()
         enrollmentTask = nil
         PrivateRoomPreviewFiles.cleanupOwnedFiles()
+    }
+
+    private func handleCriticalFailure(_ failure: String) {
+        // @Published invokes this subscriber from willSet. Hide the UI now,
+        // but never reenter service persistence before its failure is latched.
+        // The service closes its authorization gate in the same synchronous
+        // failure path, before another MainActor action can run.
+        invalidatePresentedSession()
+        startupErrorMessage = failure
+        criticalFailureLockTask?.cancel()
+        criticalFailureLockTask = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled,
+                  self.conversationService.criticalSessionFailure != nil else { return }
+            self.conversationService.suspendSensitiveState()
+            self.criticalFailureLockTask = nil
+        }
     }
 
     func becameInactive() {

@@ -1,6 +1,72 @@
 import Foundation
 
-enum MessageDeliveryStatus: String, Codable, Equatable, CaseIterable {
+/// Local deletion decisions must survive relay retries and process restarts.
+/// Only authenticated incoming message identities are retained; no body is stored.
+nonisolated struct MessageDeletionTombstone: Codable, Equatable, Sendable {
+    let senderID: String
+    let messageID: UUID
+    let expiresAt: Date
+
+    var key: String { senderID + "/" + messageID.uuidString.lowercased() }
+}
+
+nonisolated struct MessageCryptoDeletion: Codable, Equatable, Hashable, Sendable {
+    let messageID: UUID
+    let peerID: String
+}
+
+/// History and deletion decisions are encrypted and committed together.
+/// Cleanup journals cover the separate draft, attachment and crypto stores.
+nonisolated struct MessageStoreSnapshot: Codable, Equatable, Sendable {
+    let version: Int
+    var conversations: [StoredConversation]
+    var deletionTombstones: [MessageDeletionTombstone]
+    var pendingDraftDeletions: Set<UUID>
+    var discardedLegacyDraftIDs: Set<UUID>
+    var pendingMessageCryptoDeletions: Set<MessageCryptoDeletion>
+    var pendingPeerCryptoDeletions: Set<String>
+    var pendingAttachmentDeletions: Set<UUID>
+
+    init(
+        conversations: [StoredConversation] = [],
+        deletionTombstones: [MessageDeletionTombstone] = [],
+        pendingDraftDeletions: Set<UUID> = [],
+        discardedLegacyDraftIDs: Set<UUID> = [],
+        pendingMessageCryptoDeletions: Set<MessageCryptoDeletion> = [],
+        pendingPeerCryptoDeletions: Set<String> = [],
+        pendingAttachmentDeletions: Set<UUID> = []
+    ) {
+        version = 1
+        self.conversations = conversations
+        self.deletionTombstones = deletionTombstones
+        self.pendingDraftDeletions = pendingDraftDeletions
+        self.discardedLegacyDraftIDs = discardedLegacyDraftIDs
+        self.pendingMessageCryptoDeletions = pendingMessageCryptoDeletions
+        self.pendingPeerCryptoDeletions = pendingPeerCryptoDeletions
+        self.pendingAttachmentDeletions = pendingAttachmentDeletions
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, conversations, deletionTombstones, pendingDraftDeletions
+        case discardedLegacyDraftIDs, pendingMessageCryptoDeletions, pendingPeerCryptoDeletions
+        case pendingAttachmentDeletions
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decode(Int.self, forKey: .version)
+        conversations = try container.decode([StoredConversation].self, forKey: .conversations)
+        deletionTombstones = try container.decode([MessageDeletionTombstone].self, forKey: .deletionTombstones)
+        pendingDraftDeletions = try container.decode(Set<UUID>.self, forKey: .pendingDraftDeletions)
+        discardedLegacyDraftIDs = try container.decode(Set<UUID>.self, forKey: .discardedLegacyDraftIDs)
+        pendingMessageCryptoDeletions = try container.decode(Set<MessageCryptoDeletion>.self, forKey: .pendingMessageCryptoDeletions)
+        pendingPeerCryptoDeletions = try container.decode(Set<String>.self, forKey: .pendingPeerCryptoDeletions)
+        // Earlier version-one snapshots predate the attachment cleanup journal.
+        pendingAttachmentDeletions = try container.decodeIfPresent(Set<UUID>.self, forKey: .pendingAttachmentDeletions) ?? []
+    }
+}
+
+nonisolated enum MessageDeliveryStatus: String, Codable, Equatable, CaseIterable, Sendable {
     case queued
     case sending
     case sentToRelay
@@ -54,13 +120,13 @@ enum TransportMode: String, Codable, Equatable, CaseIterable {
     case relayAllowed
 }
 
-enum ChatAttachmentKind: String, Codable, Equatable {
+nonisolated enum ChatAttachmentKind: String, Codable, Equatable, Sendable {
     case image
     case video
     case document
 }
 
-struct ChatAttachment: Codable, Equatable, Identifiable {
+nonisolated struct ChatAttachment: Codable, Equatable, Identifiable, Sendable {
     let id: UUID
     let kind: ChatAttachmentKind
     let fileName: String
@@ -68,7 +134,7 @@ struct ChatAttachment: Codable, Equatable, Identifiable {
     let byteCount: Int
 }
 
-struct ChatMessage: Identifiable, Codable, Equatable {
+nonisolated struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id
         case conversationID
@@ -152,7 +218,7 @@ struct ChatMessage: Identifiable, Codable, Equatable {
     }
 }
 
-struct Conversation: Identifiable, Codable, Equatable {
+nonisolated struct Conversation: Identifiable, Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id
         case title
@@ -218,7 +284,7 @@ struct Conversation: Identifiable, Codable, Equatable {
     }
 }
 
-struct StoredConversation: Identifiable, Codable, Equatable {
+nonisolated struct StoredConversation: Identifiable, Codable, Equatable, Sendable {
     var id: UUID { conversation.id }
     var conversation: Conversation
     var messages: [ChatMessage]

@@ -1,5 +1,7 @@
 # SecureChat Relay API Contract v0.1 (2026-06-23)
 
+> **Historical contract, not the current 1.5.3 client contract.** Its shared-bearer authentication and protocol-2/3 examples must not be copied into the current canonical-host setup. PrivateRoom 1.5.3 uses signed device requests, recipient consent and protocol 4 with Olm prekeys. Start with [current relay compatibility](RELAY-1.5.3-COMPATIBILITY.md) and the [forward-secrecy protocol record](FORWARD-SECRECY-2026-10-18.md). The dated sections below are retained for existing links and historical wire-format context.
+
 > **Sprint 14E: full rewrite.** The previous
 > `PrivateChat Relay API Contract` was
 > significantly behind the live relay and the

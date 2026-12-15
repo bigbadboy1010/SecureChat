@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T18:45:19Z",
+  "local_timezone": "Europe/Vienna",
+  "source": "Authenticated Apple Developer Support form and visible post-submission confirmation",
+  "owner_send_authorization": "Explicit authorization in this conversation on 2026-12-13 to send the prepared Apple support request",
+  "recipient": "Apple Developer Support",
+  "category": [
+    "App Setup",
+    "Encryption",
+    "Email"
+  ],
+  "app_name": "PrivateRoom",
+  "app_id": "6779635165",
+  "bundle_id": "org.francois.PrivateChat",
+  "intended_candidate": {
+    "version": "1.5.3",
+    "build": "20"
+  },
+  "related_upload_attempt": "20261213T181924Z-upload-eb182cb5",
+  "related_upload_error": "Invalid Export Compliance Code",
+  "send_action_performed": true,
+  "sent_message_changed_from_approved_draft": false,
+  "submitted_message_sha256_utf8_without_surrounding_whitespace": "2808b0aaf118b66b7eb7a79c4cbddddf6eb4ca8dde6cc243dfb94166cd8c9fe9",
+  "submitted_steps_sha256_utf8_without_surrounding_whitespace": "299129759615f7aacd34c2dc0ba39b0ebb0815b54de32d61f68ab3813d33dab6",
+  "provider_confirmation_heading": "Thanks for contacting us.",
+  "provider_confirmation_summary": "Apple displayed a new case ID and stated it would review the message and respond",
+  "new_case_id_visible": true,
+  "case_id_published_here": false,
+  "case_reference_location": "Owner conversation and authenticated Apple Developer Support confirmation",
+  "confirmation_url": "https://developer.apple.com/contact/topic/SC1110/subtopic/30067/solution/CONTACT.EML.SNR/submit",
+  "support_request_accepted": true,
+  "substantive_support_response_received": false,
+  "encryption_approval_obtained": false,
+  "new_build_upload_started": false,
+  "upload_state_modified": false,
+  "existing_upload_status": "uncertain",
+  "new_testflight_availability_confirmed": false
+}

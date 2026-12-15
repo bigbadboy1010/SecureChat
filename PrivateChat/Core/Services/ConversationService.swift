@@ -117,6 +117,7 @@ private struct InboundPacketProcessResult {
 final class ConversationService: ObservableObject {
     // New network traffic exclusively uses vodozemac Olm (protocol 4).
     static let maximumAttachmentBytes = 8 * 1_048_576
+    static let maximumMessageBodyBytes = 16_384
     private static let attachmentChunkBytes = 64 * 1_024
     private static let relayBulkRequestIntervalSeconds: TimeInterval = 0.65
     @Published private(set) var conversations: [StoredConversation]
@@ -142,6 +143,7 @@ final class ConversationService: ObservableObject {
     @Published private(set) var securityAISnapshot: SecurityAISnapshot
     @Published private(set) var localIdentity: LocalIdentity
     @Published private(set) var criticalSessionFailure: String?
+    @Published private(set) var lastImportedPeerID: String?
 
     // Standalone service fixtures retain their established behavior.
     // The production AppContainer closes this gate immediately at init,
@@ -155,6 +157,27 @@ final class ConversationService: ObservableObject {
     private var consentRelayURL: String?
     private var consentRefreshAt = Date.distantPast
     private var lastConsentUpdate = Date.distantPast
+    private var isSensitiveStateLoaded = false
+    private var deletionTombstones: [String: MessageDeletionTombstone] = [:]
+    private var pendingDraftDeletions: Set<UUID> = []
+    private var discardedLegacyDraftIDs: Set<UUID> = []
+    private var pendingMessageCryptoDeletions: Set<MessageCryptoDeletion> = []
+    private var pendingPeerCryptoDeletions: Set<String> = []
+    private var pendingAttachmentDeletions: Set<UUID> = []
+    private var draftRevisions: [UUID: UUID] = [:]
+    private struct StagedDraft {
+        let value: String
+        let revision: UUID
+    }
+    private var stagedDrafts: [UUID: StagedDraft] = [:]
+    private var draftFlushTask: Task<Void, Never>?
+
+    private struct OutboundJob {
+        let identifier: UUID
+        let sessionID: UUID
+        let task: Task<Void, Never>
+    }
+    private var outboundJobs: [UUID: OutboundJob] = [:]
 
     var currentUserSessionID: UUID? {
         userSessionAuthorized && criticalSessionFailure == nil ? userSessionGeneration : nil
@@ -173,7 +196,11 @@ final class ConversationService: ObservableObject {
                 // Repair an interrupted security transaction from the
                 // retained, fail-closed in-memory state before reopening.
                 try peerTrustStore.savePeers(trustedPeers)
-                try messageStore.save(conversations)
+                try messageStore.saveSnapshot(messageSnapshot())
+                guard flushPendingDrafts() else { return false }
+                guard completePendingCryptoDeletions() else { return false }
+                completePendingDraftDeletions()
+                completePendingAttachmentDeletions()
                 criticalSessionFailure = nil
             } catch {
                 lastErrorMessage = "Sicherheitszustand konnte nicht dauerhaft gespeichert werden. " + error.localizedDescription
@@ -190,6 +217,13 @@ final class ConversationService: ObservableObject {
     }
 
     func endUserSession() {
+        draftFlushTask?.cancel()
+        draftFlushTask = nil
+        if !flushPendingDrafts(), criticalSessionFailure == nil {
+            criticalSessionFailure = "Der letzte Entwurf konnte nicht sicher gespeichert werden. Bitte erneut entsperren."
+        }
+        for job in outboundJobs.values { job.task.cancel() }
+        outboundJobs.removeAll()
         forwardSecretPreparationTask?.cancel()
         forwardSecretPreparationTask = nil
         forwardSecretPreparationID = nil
@@ -198,6 +232,7 @@ final class ConversationService: ObservableObject {
         consentSyncID = nil
         synchronizedConsent = nil
         relayInboxCursor = nil
+        nextRelayBulkRequestAt = .distantPast
         userSessionAuthorized = false
         userSessionGeneration = UUID()
         stopRelayAutoSyncLoop()
@@ -207,6 +242,50 @@ final class ConversationService: ObservableObject {
         isRelayStatsRunning = false
         isRelayPurgeRunning = false
         isRelayHealthCheckRunning = false
+        if isSensitiveStateLoaded, !resetInterruptedOutgoingMessages() {
+            if criticalSessionFailure == nil {
+                criticalSessionFailure = "Der unterbrochene Versand konnte nicht dauerhaft gespeichert werden. Bitte erneut entsperren."
+            }
+        }
+    }
+
+    /// Settings are the only persisted application data needed before device
+    /// authentication. Message history and Olm state are loaded after unlock.
+    @discardableResult
+    func loadSecurityConfiguration() -> Bool {
+        do {
+            securityState = try settingsStore.load()
+            return true
+        } catch {
+            lastErrorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    func prepareUserSession() -> Bool {
+        if !isSensitiveStateLoaded, !load() { return false }
+        return beginUserSession()
+    }
+
+    func suspendSensitiveState() {
+        endUserSession()
+        // Preserve the exact dirty state needed for an interrupted security
+        // transaction. A locked UI cannot use it, and reload must not erase it.
+        guard criticalSessionFailure == nil, !forwardSecrets.blocked else { return }
+        forwardSecrets.unload()
+        conversations = []
+        trustedPeers = []
+        deletionTombstones = [:]
+        pendingDraftDeletions = []
+        discardedLegacyDraftIDs = []
+        pendingMessageCryptoDeletions = []
+        pendingPeerCryptoDeletions = []
+        pendingAttachmentDeletions = []
+        draftRevisions = [:]
+        stagedDrafts = [:]
+        lastImportedPeerID = nil
+        isSensitiveStateLoaded = false
     }
 
     private enum SessionAccessError: LocalizedError {
@@ -232,7 +311,9 @@ final class ConversationService: ObservableObject {
     }
 
     private func failClosedForUndurableSecurityState() {
-        criticalSessionFailure = "Eine Sicherheitsänderung konnte nicht dauerhaft gespeichert werden. Bitte erneut entsperren, um sie sicher zu speichern."
+        if criticalSessionFailure == nil {
+            criticalSessionFailure = "Eine Sicherheitsänderung konnte nicht dauerhaft gespeichert werden. Bitte erneut entsperren, um sie sicher zu speichern."
+        }
         lastErrorMessage = criticalSessionFailure
         endUserSession()
     }
@@ -311,7 +392,17 @@ final class ConversationService: ObservableObject {
     func load() -> Bool {
         do {
             try forwardSecrets.load()
-            conversations = try messageStore.load().sorted { $0.conversation.updatedAt > $1.conversation.updatedAt }
+            let snapshot = try messageStore.loadSnapshot()
+            conversations = snapshot.conversations.sorted { $0.conversation.updatedAt > $1.conversation.updatedAt }
+            deletionTombstones = Dictionary(snapshot.deletionTombstones.filter { $0.expiresAt > Date() }.map { ($0.key, $0) }, uniquingKeysWith: { first, second in
+                first.expiresAt > second.expiresAt ? first : second
+            })
+            pendingDraftDeletions = snapshot.pendingDraftDeletions
+            discardedLegacyDraftIDs = snapshot.discardedLegacyDraftIDs
+            pendingMessageCryptoDeletions = snapshot.pendingMessageCryptoDeletions
+            pendingPeerCryptoDeletions = snapshot.pendingPeerCryptoDeletions
+            pendingAttachmentDeletions = snapshot.pendingAttachmentDeletions
+            draftRevisions = Dictionary(conversations.map { ($0.id, UUID()) }, uniquingKeysWith: { first, _ in first })
             guard resetInterruptedOutgoingMessages() else { return false }
             trustedPeers = try peerTrustStore.loadPeers()
             try migratePeerSafetyNumbersIfNeeded()
@@ -322,6 +413,10 @@ final class ConversationService: ObservableObject {
             lastRelayHealthMessage = nil
             lastTransportDiagnosticMessage = transportDiagnosticSummary()
             lastErrorMessage = nil
+            isSensitiveStateLoaded = true
+            guard completePendingCryptoDeletions() else { return false }
+            completePendingDraftDeletions()
+            completePendingAttachmentDeletions()
             return true
         } catch {
             lastErrorMessage = error.localizedDescription
@@ -454,9 +549,17 @@ final class ConversationService: ObservableObject {
     }
 
     func loadDraft(conversationID: UUID, legacyUserDefaultsValue: String?, onDurableLoad: () -> Void = {}) -> String {
-        guard authorizeUserAction() else { return "" }
+        guard authorizeUserAction(), conversations.contains(where: { $0.id == conversationID }) else { return "" }
+        if let staged = stagedDrafts[conversationID], staged.revision == draftRevisions[conversationID] {
+            return staged.value
+        }
+        if pendingDraftDeletions.contains(conversationID) {
+            completePendingDraftDeletions()
+            guard !pendingDraftDeletions.contains(conversationID) else { return "" }
+        }
         do {
-            if let migratedDraft = try draftStore.migrateLegacyDraftIfNeeded(conversationID: conversationID, legacyValue: legacyUserDefaultsValue) {
+            let legacyValue = discardedLegacyDraftIDs.contains(conversationID) ? nil : legacyUserDefaultsValue
+            if let migratedDraft = try draftStore.migrateLegacyDraftIfNeeded(conversationID: conversationID, legacyValue: legacyValue) {
                 onDurableLoad()
                 return migratedDraft
             }
@@ -465,15 +568,89 @@ final class ConversationService: ObservableObject {
             return draft
         } catch {
             lastErrorMessage = "Entwurf konnte nicht entschlüsselt geladen werden: \(error.localizedDescription)"
-            return legacyUserDefaultsValue ?? ""
+            return discardedLegacyDraftIDs.contains(conversationID) ? "" : (legacyUserDefaultsValue ?? "")
         }
+    }
+
+    func draftRevision(conversationID: UUID) -> UUID? {
+        guard currentUserSessionID != nil, conversations.contains(where: { $0.id == conversationID }) else { return nil }
+        if let revision = draftRevisions[conversationID] { return revision }
+        let revision = UUID()
+        draftRevisions[conversationID] = revision
+        return revision
+    }
+
+    @discardableResult
+    func saveDraft(_ draft: String, conversationID: UUID, expectedRevision: UUID) -> Bool {
+        guard draftRevision(conversationID: conversationID) == expectedRevision else { return false }
+        if let pending = stagedDrafts[conversationID], pending.revision == expectedRevision, pending.value != draft { return false }
+        return saveDraft(draft, conversationID: conversationID)
+    }
+
+    @discardableResult
+    func deleteDraft(conversationID: UUID, expectedRevision: UUID) -> Bool {
+        guard draftRevision(conversationID: conversationID) == expectedRevision else { return false }
+        if let pending = stagedDrafts[conversationID], pending.revision == expectedRevision,
+           !pending.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
+        return deleteDraft(conversationID: conversationID)
+    }
+
+    @discardableResult
+    func stageDraft(_ value: String, conversationID: UUID, expectedRevision: UUID) -> Bool {
+        guard authorizeUserAction(), draftRevision(conversationID: conversationID) == expectedRevision,
+              !pendingDraftDeletions.contains(conversationID) else { return false }
+        stagedDrafts[conversationID] = StagedDraft(value: value, revision: expectedRevision)
+        draftFlushTask?.cancel()
+        draftFlushTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(350)) }
+            catch { return }
+            guard let self, !Task.isCancelled else { return }
+            _ = self.flushPendingDrafts()
+        }
+        return true
+    }
+
+    /// Also used while repairing a locked failed write. No network or new
+    /// content can be accepted here; only the already staged revision is saved.
+    @discardableResult
+    func flushPendingDrafts() -> Bool {
+        var allSaved = true
+        for (conversationID, staged) in stagedDrafts {
+            guard conversations.contains(where: { $0.id == conversationID }),
+                  draftRevisions[conversationID] == staged.revision,
+                  !pendingDraftDeletions.contains(conversationID) else {
+                stagedDrafts.removeValue(forKey: conversationID)
+                continue
+            }
+            do {
+                if staged.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    try draftStore.deleteDraft(conversationID: conversationID)
+                } else {
+                    try draftStore.saveDraft(staged.value, conversationID: conversationID)
+                }
+                stagedDrafts.removeValue(forKey: conversationID)
+            } catch {
+                allSaved = false
+                lastErrorMessage = "Entwurf konnte nicht verschlüsselt gespeichert werden: \(error.localizedDescription)"
+            }
+        }
+        return allSaved
     }
 
     @discardableResult
     func saveDraft(_ draft: String, conversationID: UUID) -> Bool {
-        guard authorizeUserAction() else { return false }
+        guard authorizeUserAction(), conversations.contains(where: { $0.id == conversationID }) else { return false }
+        if pendingDraftDeletions.contains(conversationID) {
+            completePendingDraftDeletions()
+            guard !pendingDraftDeletions.contains(conversationID) else { return false }
+        }
         do {
-            try draftStore.saveDraft(draft, conversationID: conversationID)
+            if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                try draftStore.deleteDraft(conversationID: conversationID)
+            } else {
+                try draftStore.saveDraft(draft, conversationID: conversationID)
+            }
+            if stagedDrafts[conversationID]?.value == draft { stagedDrafts.removeValue(forKey: conversationID) }
             return true
         } catch {
             lastErrorMessage = "Entwurf konnte nicht verschlüsselt gespeichert werden: \(error.localizedDescription)"
@@ -486,6 +663,7 @@ final class ConversationService: ObservableObject {
         guard authorizeUserAction() else { return false }
         do {
             try draftStore.deleteDraft(conversationID: conversationID)
+            stagedDrafts.removeValue(forKey: conversationID)
             return true
         } catch {
             lastErrorMessage = "Entwurf konnte nicht gelöscht werden: \(error.localizedDescription)"
@@ -622,12 +800,16 @@ final class ConversationService: ObservableObject {
     }
 
     func deleteConversation(id: UUID) {
-        guard authorizeUserAction() else { return }
-        let previous = conversations
-        let removed = conversations.first(where: { $0.id == id })?.messages.compactMap(\.attachment) ?? []
+        guard authorizeUserAction(), let removedConversation = conversations.first(where: { $0.id == id }) else { return }
+        let previous = messageSnapshot()
+        recordDeletionIntents(for: removedConversation.messages)
+        pendingDraftDeletions.insert(id)
+        discardedLegacyDraftIDs.insert(id)
         conversations.removeAll { $0.id == id }
-        guard commitConversationMutation(previous: previous) else { return }
-        reclaimUnreferencedAttachments(removed)
+        guard commitDeletionMutation(previous: previous) else { return }
+        cancelAndDiscardOutgoingMessages(removedConversation.messages)
+        finishDraftReset(conversationID: id)
+        completePendingAttachmentDeletions()
     }
 
     func toggleConversationPinned(id: UUID) {
@@ -665,13 +847,34 @@ final class ConversationService: ObservableObject {
 
     func clearConversationMessages(id: UUID) {
         guard authorizeUserAction(), let index = conversations.firstIndex(where: { $0.id == id }) else { return }
-        let previous = conversations
-        let removed = conversations[index].messages.compactMap(\.attachment)
+        let previous = messageSnapshot()
+        let removed = conversations[index].messages
+        recordDeletionIntents(for: removed)
+        pendingDraftDeletions.insert(id)
+        discardedLegacyDraftIDs.insert(id)
         conversations[index].messages.removeAll()
         conversations[index].conversation.updatedAt = Date()
         sortConversations()
-        guard commitConversationMutation(previous: previous) else { return }
-        reclaimUnreferencedAttachments(removed)
+        guard commitDeletionMutation(previous: previous) else { return }
+        cancelAndDiscardOutgoingMessages(removed)
+        finishDraftReset(conversationID: id)
+        completePendingAttachmentDeletions()
+    }
+
+    func markMessagesRead(ids: Set<UUID>, conversationID: UUID) {
+        guard authorizeUserAction(), !ids.isEmpty,
+              let index = conversations.firstIndex(where: { $0.id == conversationID }) else { return }
+        let previous = conversations
+        var changed = false
+        let now = Date()
+        for messageIndex in conversations[index].messages.indices {
+            let message = conversations[index].messages[messageIndex]
+            if ids.contains(message.id), message.isIncoming, message.readAt == nil {
+                conversations[index].messages[messageIndex].readAt = now
+                changed = true
+            }
+        }
+        if changed { _ = commitConversationMutation(previous: previous) }
     }
 
     func markConversationRead(id: UUID) {
@@ -725,25 +928,21 @@ final class ConversationService: ObservableObject {
 
     func retryMessage(messageID: UUID, conversationID: UUID) async {
         guard authorizeUserAction(), let sessionID = currentUserSessionID else { return }
-        do {
-            try await deliverOutboundMessage(messageID: messageID, conversationID: conversationID, sessionID: sessionID)
-            try ensureUserSession(sessionID)
-            lastErrorMessage = nil
-        } catch {
-            guard isCurrentUserSession(sessionID) else { return }
-            lastErrorMessage = error.localizedDescription
-        }
+        await startOutboundDelivery(messageID: messageID, conversationID: conversationID, sessionID: sessionID)?.value
     }
 
     func deleteMessage(messageID: UUID, conversationID: UUID) {
         guard authorizeUserAction(), let index = conversations.firstIndex(where: { $0.id == conversationID }) else { return }
-        let previous = conversations
-        let removed = conversations[index].messages.filter { $0.id == messageID }.compactMap(\.attachment)
+        let previous = messageSnapshot()
+        let removed = conversations[index].messages.filter { $0.id == messageID }
+        guard !removed.isEmpty else { return }
+        recordDeletionIntents(for: removed)
         conversations[index].messages.removeAll { $0.id == messageID }
         conversations[index].conversation.updatedAt = conversations[index].messages.last?.createdAt ?? Date()
         sortConversations()
-        guard commitConversationMutation(previous: previous) else { return }
-        reclaimUnreferencedAttachments(removed)
+        guard commitDeletionMutation(previous: previous) else { return }
+        cancelAndDiscardOutgoingMessages(removed)
+        completePendingAttachmentDeletions()
     }
 
     func toggleMessageStarred(messageID: UUID, conversationID: UUID) {
@@ -756,30 +955,91 @@ final class ConversationService: ObservableObject {
         persistConversations()
     }
 
+    /// Returns after the encrypted local queue commit. Delivery belongs to the
+    /// unlocked service session, independently of navigation and view tasks.
+    @discardableResult
+    func enqueueMessage(conversationID: UUID, body: String) -> Bool {
+        queueMessage(conversationID: conversationID, body: body) != nil
+    }
+
+    @discardableResult
+    func enqueueAttachment(
+        conversationID: UUID, body: String, data: Data, kind: ChatAttachmentKind,
+        fileName: String, mimeType: String
+    ) -> Bool {
+        queueAttachment(conversationID: conversationID, body: body, data: data,
+                        kind: kind, fileName: fileName, mimeType: mimeType) != nil
+    }
+
+    /// Awaiting convenience for callers that need the current attempt to finish.
+    /// Cancellation of the caller never owns or cancels the delivery job.
     @discardableResult
     func sendMessage(conversationID: UUID, body: String) async -> Bool {
-        guard authorizeUserAction(), let sessionID = currentUserSessionID else { return false }
+        let sessionID = currentUserSessionID
+        guard let messageID = queueMessage(conversationID: conversationID, body: body) else { return false }
+        await outboundJobs[messageID]?.task.value
+        return isCurrentUserSession(sessionID)
+    }
+
+    @discardableResult
+    func sendAttachment(
+        conversationID: UUID, body: String, data: Data, kind: ChatAttachmentKind,
+        fileName: String, mimeType: String
+    ) async -> Bool {
+        let sessionID = currentUserSessionID
+        guard let messageID = queueAttachment(conversationID: conversationID, body: body, data: data,
+                                             kind: kind, fileName: fileName, mimeType: mimeType) else { return false }
+        await outboundJobs[messageID]?.task.value
+        return isCurrentUserSession(sessionID)
+    }
+
+    private func startOutboundDelivery(messageID: UUID, conversationID: UUID, sessionID: UUID) -> Task<Void, Never>? {
+        guard isCurrentUserSession(sessionID), outboundMessageContext(messageID: messageID, conversationID: conversationID) != nil else { return nil }
+        if let existing = outboundJobs[messageID], existing.sessionID == sessionID { return existing.task }
+        let identifier = UUID()
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.outboundJobs[messageID]?.identifier == identifier { self.outboundJobs.removeValue(forKey: messageID) }
+            }
+            do {
+                try await self.deliverOutboundMessage(messageID: messageID, conversationID: conversationID, sessionID: sessionID)
+            } catch {
+                guard self.isCurrentUserSession(sessionID) else { return }
+                self.lastErrorMessage = error.localizedDescription
+            }
+        }
+        outboundJobs[messageID] = OutboundJob(identifier: identifier, sessionID: sessionID, task: task)
+        return task
+    }
+
+    private func queueMessage(conversationID: UUID, body: String) -> UUID? {
+        guard authorizeUserAction(), let sessionID = currentUserSessionID else { return nil }
         let normalizedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
         guard normalizedBody.isEmpty == false else {
-            return false
+            return nil
         }
 
         guard let index = conversations.firstIndex(where: { $0.id == conversationID }) else {
-            return false
+            return nil
         }
 
-        guard normalizedBody.utf8.count <= 16_384 else {
+        guard normalizedBody.utf8.count <= Self.maximumMessageBodyBytes else {
             lastErrorMessage = "Die Nachricht ist zu lang. Bitte auf mehrere Nachrichten aufteilen."
-            return false
+            return nil
         }
         guard !RelayWireCoding.hasUnsupportedTextControls(normalizedBody) else {
             lastErrorMessage = "Die Nachricht enthält nicht unterstützte Steuerzeichen."
-            return false
+            return nil
         }
         let conversation = conversations[index].conversation
         if let peerID = conversation.peerID {
+            guard securityState.transportMode == .relayAllowed else {
+                lastErrorMessage = "Lokaler Modus: Verbinde PrivateRoom, um mit diesem Kontakt zu schreiben."
+                return nil
+            }
             do { _ = try verifiedPeer(id: peerID) }
-            catch { lastErrorMessage = error.localizedDescription; return false }
+            catch { lastErrorMessage = error.localizedDescription; return nil }
         }
         let previous = conversations
         let message = ChatMessage(
@@ -794,65 +1054,69 @@ final class ConversationService: ObservableObject {
         conversations[index].messages.append(message)
         conversations[index].conversation.updatedAt = message.createdAt
         sortConversations()
-        guard persistConversations() else { conversations = previous; return false }
-        deleteDraft(conversationID: conversationID)
-        lastTransportDiagnosticMessage = transportDiagnosticSummary()
-
-        do {
-            try await deliverOutboundMessage(messageID: message.id, conversationID: conversationID, sessionID: sessionID)
-            try ensureUserSession(sessionID)
-            lastErrorMessage = nil
-        } catch {
-            guard isCurrentUserSession(sessionID) else { return false }
-            lastErrorMessage = error.localizedDescription
+        let previousDraftDeletions = pendingDraftDeletions
+        let previousLegacyIDs = discardedLegacyDraftIDs
+        pendingDraftDeletions.insert(conversationID)
+        discardedLegacyDraftIDs.insert(conversationID)
+        guard persistConversations() else {
+            conversations = previous
+            pendingDraftDeletions = previousDraftDeletions
+            discardedLegacyDraftIDs = previousLegacyIDs
+            return nil
         }
-        return true // Accepted into the encrypted outbox, even if the relay is offline.
+        finishDraftReset(conversationID: conversationID)
+        lastTransportDiagnosticMessage = transportDiagnosticSummary()
+        _ = startOutboundDelivery(messageID: message.id, conversationID: conversationID, sessionID: sessionID)
+        return message.id
     }
 
-    @discardableResult
-    func sendAttachment(
+    private func queueAttachment(
         conversationID: UUID,
         body: String,
         data: Data,
         kind: ChatAttachmentKind,
         fileName: String,
         mimeType: String
-    ) async -> Bool {
-        guard authorizeUserAction(), let sessionID = currentUserSessionID else { return false }
+    ) -> UUID? {
+        guard authorizeUserAction(), let sessionID = currentUserSessionID else { return nil }
         let normalizedFileName = fileName.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedMIMEType = mimeType.trimmingCharacters(in: .whitespacesAndNewlines)
         guard data.isEmpty == false else {
             lastErrorMessage = PrivateChatError.attachmentUnavailable.localizedDescription
-            return false
+            return nil
         }
         guard data.count <= Self.maximumAttachmentBytes else {
             lastErrorMessage = PrivateChatError.attachmentTooLarge(
                 maximumBytes: Self.maximumAttachmentBytes
             ).localizedDescription
-            return false
+            return nil
         }
         guard normalizedFileName.isEmpty == false,
               normalizedFileName.utf8.count <= 255,
               normalizedMIMEType.isEmpty == false,
               normalizedMIMEType.utf8.count <= 128 else {
             lastErrorMessage = PrivateChatError.unsupportedAttachment.localizedDescription
-            return false
+            return nil
         }
         guard let index = conversations.firstIndex(where: { $0.id == conversationID }) else {
-            return false
+            return nil
         }
 
-        guard body.utf8.count <= 16_384 else {
+        guard body.utf8.count <= Self.maximumMessageBodyBytes else {
             lastErrorMessage = "Die Nachricht ist zu lang."
-            return false
+            return nil
         }
         guard !RelayWireCoding.hasUnsupportedTextControls(body) else {
             lastErrorMessage = "Die Nachricht enthält nicht unterstützte Steuerzeichen."
-            return false
+            return nil
         }
         if let peerID = conversations[index].conversation.peerID {
+            guard securityState.transportMode == .relayAllowed else {
+                lastErrorMessage = "Lokaler Modus: Verbinde PrivateRoom, um mit diesem Kontakt zu schreiben."
+                return nil
+            }
             do { _ = try verifiedPeer(id: peerID) }
-            catch { lastErrorMessage = error.localizedDescription; return false }
+            catch { lastErrorMessage = error.localizedDescription; return nil }
         }
         let previous = conversations
         let attachment = ChatAttachment(
@@ -863,20 +1127,46 @@ final class ConversationService: ObservableObject {
             byteCount: data.count
         )
 
+        let messageID = UUID()
+        let createdAt = Date()
+        if let peerID = conversations[index].conversation.peerID {
+            let largestChunk = data.prefix(Self.attachmentChunkBytes)
+            let sample = TransportMessagePayload(
+                version: 3, kind: .attachmentChunk, messageID: messageID,
+                conversationID: conversationID, senderID: localIdentity.id, recipientID: peerID,
+                body: body.trimmingCharacters(in: .whitespacesAndNewlines), createdAt: createdAt,
+                deliveredMessageID: nil, attachment: attachment,
+                attachmentSHA256: String(repeating: "0", count: 64),
+                chunkIndex: 127, totalChunks: max(1, (data.count + Self.attachmentChunkBytes - 1) / Self.attachmentChunkBytes),
+                chunkDataBase64: Data(largestChunk).base64EncodedString()
+            )
+            do {
+                guard try encoder.encode(sample).count < ForwardSecretService.maximumPayloadBytes else {
+                    lastErrorMessage = "Die Begleitnachricht ist für diesen Anhang zu lang. Bitte sende den Text als eigene Nachricht."
+                    return nil
+                }
+            } catch {
+                lastErrorMessage = "Der Anhang konnte nicht sicher vorbereitet werden."
+                return nil
+            }
+        }
+
         do {
             try attachmentStore.saveAttachment(id: attachment.id, data: data)
         } catch {
-            guard isCurrentUserSession(sessionID) else { return false }
+            guard isCurrentUserSession(sessionID) else { return nil }
             lastErrorMessage = error.localizedDescription
-            return false
+            return nil
         }
 
         let conversation = conversations[index].conversation
         let message = ChatMessage(
+            id: messageID,
             conversationID: conversationID,
             senderID: localIdentity.id,
             recipientID: conversation.peerID,
             body: body.trimmingCharacters(in: .whitespacesAndNewlines),
+            createdAt: createdAt,
             status: .queued,
             isIncoming: false,
             attachment: attachment
@@ -884,22 +1174,20 @@ final class ConversationService: ObservableObject {
         conversations[index].messages.append(message)
         conversations[index].conversation.updatedAt = message.createdAt
         sortConversations()
+        let previousDraftDeletions = pendingDraftDeletions
+        let previousLegacyIDs = discardedLegacyDraftIDs
+        pendingDraftDeletions.insert(conversationID)
+        discardedLegacyDraftIDs.insert(conversationID)
         guard persistConversations() else {
             conversations = previous
+            pendingDraftDeletions = previousDraftDeletions
+            discardedLegacyDraftIDs = previousLegacyIDs
             try? attachmentStore.deleteAttachment(id: attachment.id)
-            return false
+            return nil
         }
-        deleteDraft(conversationID: conversationID)
-
-        do {
-            try await deliverOutboundMessage(messageID: message.id, conversationID: conversationID, sessionID: sessionID)
-            try ensureUserSession(sessionID)
-            lastErrorMessage = nil
-        } catch {
-            guard isCurrentUserSession(sessionID) else { return false }
-            lastErrorMessage = error.localizedDescription
-        }
-        return true
+        finishDraftReset(conversationID: conversationID)
+        _ = startOutboundDelivery(messageID: message.id, conversationID: conversationID, sessionID: sessionID)
+        return message.id
     }
 
     func attachmentData(for attachment: ChatAttachment) throws -> Data {
@@ -998,24 +1286,30 @@ final class ConversationService: ObservableObject {
         guard authorizeUserAction(), isLocalRetentionPurgeRunning == false else { return }
         isLocalRetentionPurgeRunning = true
         defer { isLocalRetentionPurgeRunning = false }
-        let previous = conversations
+        let previous = messageSnapshot()
         let cutoff = Date().addingTimeInterval(-TimeInterval(securityState.localMessageRetentionDays) * 86_400)
-        var removed: [ChatAttachment] = []
-        var deletedMessages = 0
+        var removed: [ChatMessage] = []
         for index in conversations.indices {
-            removed += conversations[index].messages.filter { $0.createdAt < cutoff }.compactMap(\.attachment)
-            let originalCount = conversations[index].messages.count
+            removed += conversations[index].messages.filter { $0.createdAt < cutoff }
             conversations[index].messages.removeAll { $0.createdAt < cutoff }
-            deletedMessages += originalCount - conversations[index].messages.count
             conversations[index].conversation.updatedAt = conversations[index].messages.last?.createdAt ?? conversations[index].conversation.updatedAt
         }
-        conversations.removeAll { $0.messages.isEmpty && $0.conversation.createdAt < cutoff }
+        recordDeletionIntents(for: removed)
+        let removedConversationIDs = Set(conversations.filter { $0.messages.isEmpty && $0.conversation.createdAt < cutoff }.map(\.id))
+        conversations.removeAll { removedConversationIDs.contains($0.id) }
+        pendingDraftDeletions.formUnion(removedConversationIDs)
+        discardedLegacyDraftIDs.formUnion(removedConversationIDs)
         sortConversations()
-        guard commitConversationMutation(previous: previous) else { return }
-        reclaimUnreferencedAttachments(removed)
-        let deletedConversations = previous.count - conversations.count
-        lastLocalRetentionSummary = LocalRetentionSummary(deletedMessages: deletedMessages, deletedConversations: deletedConversations, completedAt: Date())
-        lastTransportDiagnosticMessage = "Lokale Retention bereinigt: \(deletedMessages) Nachricht(en), \(deletedConversations) leere Chat(s) gelöscht."
+        guard commitDeletionMutation(previous: previous) else { return }
+        cancelAndDiscardOutgoingMessages(removed)
+        for id in removedConversationIDs {
+            draftRevisions.removeValue(forKey: id)
+            stagedDrafts.removeValue(forKey: id)
+        }
+        completePendingDraftDeletions()
+        completePendingAttachmentDeletions()
+        lastLocalRetentionSummary = LocalRetentionSummary(deletedMessages: removed.count, deletedConversations: removedConversationIDs.count, completedAt: Date())
+        lastTransportDiagnosticMessage = "Lokale Bereinigung abgeschlossen: \(removed.count) Nachricht(en), \(removedConversationIDs.count) leere Chat(s) gelöscht."
     }
 
     func checkRelayHealth() async {
@@ -1051,6 +1345,7 @@ final class ConversationService: ObservableObject {
 
     @discardableResult
     func importPeer(from encodedPayload: String) -> Bool {
+        lastImportedPeerID = nil
         guard authorizeUserAction() else { return false }
         let previousPeers = trustedPeers
         do {
@@ -1097,6 +1392,7 @@ final class ConversationService: ObservableObject {
             // intentionally NOT registered, so the
             // blocked peer does not accidentally
             // end up with a v2 envelope.
+            if lastErrorMessage == nil { lastImportedPeerID = peer.id }
             return lastErrorMessage == nil
         } catch {
             let undurableBlock = trustedPeers.contains { peer in
@@ -1170,27 +1466,26 @@ final class ConversationService: ObservableObject {
 
     func deletePeer(id: String) {
         guard authorizeUserAction() else { return }
-        let previousPeers = trustedPeers
-        let previousConversations = conversations
-        let removed = conversations.filter { $0.conversation.peerID == id }.flatMap { $0.messages.compactMap(\.attachment) }
-        trustedPeers.removeAll { $0.id == id }
-        guard persistPeers() else {
-            trustedPeers = previousPeers
-            failClosedForUndurableSecurityState()
-            return
-        }
+        let previous = messageSnapshot()
+        let removedConversations = conversations.filter { $0.conversation.peerID == id }
+        let removedMessages = removedConversations.flatMap(\.messages)
+        let removedIDs = Set(removedConversations.map(\.id))
+        recordDeletionIntents(for: removedMessages)
+        pendingPeerCryptoDeletions.insert(id)
+        pendingDraftDeletions.formUnion(removedIDs)
+        discardedLegacyDraftIDs.formUnion(removedIDs)
         conversations.removeAll { $0.conversation.peerID == id }
-        guard persistConversations() else {
-            let error = lastErrorMessage
-            conversations = previousConversations
-            trustedPeers = previousPeers
-            if !persistPeers() { failClosedForUndurableSecurityState() }
-            else { lastErrorMessage = error }
-            return
+        // This is the durable deletion decision. Trust and crypto cleanup are
+        // completed from the journal even if the process stops immediately.
+        guard commitDeletionMutation(previous: previous) else { return }
+        for message in removedMessages { outboundJobs.removeValue(forKey: message.id)?.task.cancel() }
+        for conversationID in removedIDs {
+            draftRevisions.removeValue(forKey: conversationID)
+            stagedDrafts.removeValue(forKey: conversationID)
         }
-        reclaimUnreferencedAttachments(removed)
-        do { try forwardSecrets.discardPendingInbound(peerID: id) }
-        catch { failClosedForUndurableSecurityState(); return }
+        guard completePendingCryptoDeletions() else { return }
+        completePendingDraftDeletions()
+        completePendingAttachmentDeletions()
         revokeExperimentalRatchetState(peerID: id)
         requestRecipientConsentRefresh()
     }
@@ -1517,6 +1812,29 @@ final class ConversationService: ObservableObject {
 
         do {
             try await synchronizeRecipientConsent(sessionID: sessionID)
+            try ensureUserSession(sessionID)
+            var acknowledgedCount = 0
+            var acknowledgementFailureCount = 0
+            // A successful relay DELETE can lose its response during lock or
+            // termination. Resume the durable decision before fetching: that
+            // original packet may no longer be present in the inbox.
+            for packetID in try forwardSecrets.pendingAcknowledgementIDs() {
+                do {
+                    try await acknowledgeRelayPacket(packetID: packetID, sessionID: sessionID)
+                    acknowledgedCount += 1
+                } catch {
+                    guard isCurrentUserSession(sessionID) else { return }
+                    acknowledgementFailureCount += 1
+                    registerRelayFailure(error, showUserFacingError: showDisabledError, context: "Relay-Bestätigung fortsetzen")
+                    lastRelaySyncSummary = RelayInboxSyncSummary(
+                        processedCount: 0, duplicateCount: 0, rejectedCount: 0,
+                        deletedCount: acknowledgedCount, acknowledgementFailureCount: acknowledgementFailureCount,
+                        deliveryReceiptSentCount: 0, deliveryReceiptFailureCount: 0, receivedAt: Date()
+                    )
+                    return
+                }
+            }
+            try ensureUserSession(sessionID)
             let page = try await transportCoordinator.fetchRelayInboxPage(
                 recipientID: localIdentity.id,
                 after: relayInboxCursor,
@@ -1527,8 +1845,6 @@ final class ConversationService: ObservableObject {
             var processedCount = 0
             var duplicateCount = 0
             var rejectedCount = 0
-            var acknowledgedCount = 0
-            var acknowledgementFailureCount = 0
             var deliveryReceiptSentCount = 0
             var deliveryReceiptFailureCount = 0
             var pageCompleted = true
@@ -1585,15 +1901,8 @@ final class ConversationService: ObservableObject {
                 }
 
                 do {
-                    try await waitForRelayBulkRequestRateSlot(sessionID)
-                    try ensureUserSession(sessionID)
-                    _ = try await transportCoordinator.deleteRelayPacket(packetID: packet.id, relayConfiguration: securityState.relayConfiguration)
-                    try ensureUserSession(sessionID)
+                    try await acknowledgeRelayPacket(packetID: packet.id, sessionID: sessionID)
                     acknowledgedCount += 1
-                    do { try forwardSecrets.acknowledged(packetID: packet.id) }
-                    catch { failClosedForUndurableSecurityState(); throw error }
-                    relayPacketLedger.registerAcknowledged(packetID: packet.id)
-                    persistRelayPacketLedger()
                 } catch {
                     guard isCurrentUserSession(sessionID) else { return }
                     acknowledgementFailureCount += 1
@@ -1624,6 +1933,26 @@ final class ConversationService: ObservableObject {
             guard isCurrentUserSession(sessionID) else { return }
             registerRelayFailure(error, showUserFacingError: showDisabledError, context: "Relay-Inbox-Abruf")
         }
+    }
+
+    private func acknowledgeRelayPacket(packetID: UUID, sessionID: UUID) async throws {
+        try ensureUserSession(sessionID)
+        do { try forwardSecrets.prepareAcknowledgement(packetID: packetID) }
+        catch {
+            if forwardSecrets.blocked { failClosedForUndurableSecurityState() }
+            throw error
+        }
+        try await waitForRelayBulkRequestRateSlot(sessionID)
+        try ensureUserSession(sessionID)
+        // Both removal and an authenticated "already absent" response complete
+        // this idempotent DELETE. Thrown transport/authentication errors retain
+        // the original journal, receipt and durable acknowledgement intent.
+        _ = try await transportCoordinator.deleteRelayPacket(packetID: packetID, relayConfiguration: securityState.relayConfiguration)
+        try ensureUserSession(sessionID)
+        do { try forwardSecrets.acknowledged(packetID: packetID) }
+        catch { failClosedForUndurableSecurityState(); throw error }
+        relayPacketLedger.registerAcknowledged(packetID: packetID)
+        persistRelayPacketLedger()
     }
 
     private func retryPendingOutboundMessages(showEmptyResult: Bool, conversationID: UUID? = nil) async {
@@ -1671,13 +2000,14 @@ final class ConversationService: ObservableObject {
 
         for reference in pendingMessages {
             guard isCurrentUserSession(sessionID) else { return }
+            if shouldPauseRelayRequests(showUserFacingError: false) { break }
             attemptedCount += 1
-            do {
-                try await deliverOutboundMessage(messageID: reference.messageID, conversationID: reference.conversationID, sessionID: sessionID)
-                try ensureUserSession(sessionID)
+            await startOutboundDelivery(messageID: reference.messageID, conversationID: reference.conversationID, sessionID: sessionID)?.value
+            guard isCurrentUserSession(sessionID) else { return }
+            if let status = outboundMessageContext(messageID: reference.messageID, conversationID: reference.conversationID)?.message.status,
+               status == .sentToRelay || status == .sent || status == .delivered {
                 sentCount += 1
-            } catch {
-                guard isCurrentUserSession(sessionID) else { return }
+            } else {
                 failedCount += 1
             }
         }
@@ -1718,6 +2048,10 @@ final class ConversationService: ObservableObject {
         guard let peerID = context.peerID else {
             markMessage(messageID, in: conversationID, status: .delivered)
             lastTransportDiagnosticMessage = "Lokale Nachricht gespeichert. Kein Netzwerktransport erforderlich."
+            return
+        }
+        guard securityState.transportMode == .relayAllowed else {
+            markMessage(messageID, in: conversationID, status: .queued)
             return
         }
 
@@ -1795,6 +2129,9 @@ final class ConversationService: ObservableObject {
                     createdAt: context.message.createdAt,
                     deliveredMessageID: nil
                 )
+                if securityState.transportMode == .relayAllowed {
+                    try await waitForRelayBulkRequestRateSlot(sessionID)
+                }
                 try await sendTransportPayload(payload, peerID: peerID, sessionID: sessionID)
             }
             try ensureUserSession(sessionID)
@@ -2076,6 +2413,20 @@ final class ConversationService: ObservableObject {
             throw PrivateChatError.invalidInboundPacket
         }
 
+        // Consume/recover the authenticated ratchet packet above, but never
+        // recreate history that the user durably deleted while ACK was pending.
+        let deletionKey = payload.senderID + "/" + payload.messageID.uuidString.lowercased()
+        if payload.kind != .deliveryReceipt,
+           let deleted = deletionTombstones[deletionKey], deleted.expiresAt > Date() {
+            guard let conversationID = payload.conversationID else { throw PrivateChatError.invalidInboundPacket }
+            let receipt = relayPacketLedger.wasDeliveryReceiptSent(for: payload.messageID) ? nil : DeliveryReceiptContext(
+                originalMessageID: payload.messageID,
+                originalConversationID: conversationID,
+                originalSenderID: payload.senderID
+            )
+            return InboundPacketProcessResult(didProcessMessage: false, isDuplicate: true, deliveryReceiptContext: receipt)
+        }
+
         switch payload.kind {
         case .message:
             guard let body = payload.body,
@@ -2286,7 +2637,12 @@ final class ConversationService: ObservableObject {
         do {
             try KeychainDoubleRatchetStore().delete(peerID: peerID)
         } catch {
-            lastErrorMessage = "Ratchet-Session für den Kontakt konnte nicht sicher gelöscht werden: \(error.localizedDescription)"
+            let cleanupFailure = "Ratchet-Session für den Kontakt konnte nicht sicher gelöscht werden: \(error.localizedDescription)"
+            if let previousFailure = lastErrorMessage {
+                lastErrorMessage = previousFailure + "\n" + cleanupFailure
+            } else {
+                lastErrorMessage = cleanupFailure
+            }
         }
     }
 
@@ -2382,18 +2738,170 @@ final class ConversationService: ObservableObject {
         return true
     }
 
-    private func reclaimUnreferencedAttachments(_ removed: [ChatAttachment]) {
+    private func messageSnapshot() -> MessageStoreSnapshot {
+        MessageStoreSnapshot(
+            conversations: conversations,
+            deletionTombstones: deletionTombstones.values.sorted { $0.key < $1.key },
+            pendingDraftDeletions: pendingDraftDeletions,
+            discardedLegacyDraftIDs: discardedLegacyDraftIDs,
+            pendingMessageCryptoDeletions: pendingMessageCryptoDeletions,
+            pendingPeerCryptoDeletions: pendingPeerCryptoDeletions,
+            pendingAttachmentDeletions: pendingAttachmentDeletions
+        )
+    }
+
+    private func commitDeletionMutation(previous: MessageStoreSnapshot) -> Bool {
+        guard persistConversations() else {
+            conversations = previous.conversations
+            deletionTombstones = Dictionary(previous.deletionTombstones.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+            pendingDraftDeletions = previous.pendingDraftDeletions
+            discardedLegacyDraftIDs = previous.discardedLegacyDraftIDs
+            pendingMessageCryptoDeletions = previous.pendingMessageCryptoDeletions
+            pendingPeerCryptoDeletions = previous.pendingPeerCryptoDeletions
+            pendingAttachmentDeletions = previous.pendingAttachmentDeletions
+            return false
+        }
+        return true
+    }
+
+    private func recordDeletionIntents(for messages: [ChatMessage]) {
+        let now = Date()
+        pendingAttachmentDeletions.formUnion(messages.compactMap { $0.attachment?.id })
+        deletionTombstones = deletionTombstones.filter { $0.value.expiresAt > now }
+        for message in messages where !message.isIncoming {
+            if let peerID = message.recipientID {
+                pendingMessageCryptoDeletions.insert(MessageCryptoDeletion(messageID: message.id, peerID: peerID))
+            }
+        }
+        for message in messages where message.isIncoming {
+            // Older packets already fail the receiver's TTL check. The margin
+            // also covers a sender clock allowed to run five minutes ahead.
+            guard message.createdAt.addingTimeInterval(86_700) > now else { continue }
+            let tombstone = MessageDeletionTombstone(senderID: message.senderID, messageID: message.id,
+                expiresAt: max(now, message.createdAt).addingTimeInterval(86_700))
+            deletionTombstones[tombstone.key] = tombstone
+        }
+    }
+
+    private func cancelAndDiscardOutgoingMessages(_ messages: [ChatMessage]) {
+        for message in messages where !message.isIncoming {
+            outboundJobs.removeValue(forKey: message.id)?.task.cancel()
+        }
+        _ = completePendingCryptoDeletions()
+    }
+
+    @discardableResult
+    private func completePendingCryptoDeletions() -> Bool {
+        guard !pendingMessageCryptoDeletions.isEmpty || !pendingPeerCryptoDeletions.isEmpty else { return true }
+        let previousMessages = pendingMessageCryptoDeletions
+        let previousPeers = pendingPeerCryptoDeletions
+        do {
+            if !pendingPeerCryptoDeletions.isEmpty {
+                trustedPeers.removeAll { pendingPeerCryptoDeletions.contains($0.id) }
+                try peerTrustStore.savePeers(trustedPeers)
+            }
+            for peerID in pendingPeerCryptoDeletions { try forwardSecrets.discardPeer(peerID: peerID) }
+            for deletion in pendingMessageCryptoDeletions where !pendingPeerCryptoDeletions.contains(deletion.peerID) {
+                try forwardSecrets.discardPendingMessage(messageID: deletion.messageID, peerID: deletion.peerID)
+            }
+            pendingMessageCryptoDeletions = []
+            pendingPeerCryptoDeletions = []
+            guard persistConversations() else {
+                pendingMessageCryptoDeletions = previousMessages
+                pendingPeerCryptoDeletions = previousPeers
+                failClosedForUndurableSecurityState()
+                return false
+            }
+            return true
+        } catch {
+            pendingMessageCryptoDeletions = previousMessages
+            pendingPeerCryptoDeletions = previousPeers
+            failClosedForUndurableSecurityState()
+            return false
+        }
+    }
+
+    private func finishDraftReset(conversationID: UUID) {
+        stagedDrafts.removeValue(forKey: conversationID)
+        if conversations.contains(where: { $0.id == conversationID }) {
+            draftRevisions[conversationID] = UUID()
+        } else {
+            draftRevisions.removeValue(forKey: conversationID)
+        }
+        completePendingDraftDeletions()
+    }
+
+    private func completePendingDraftDeletions() {
+        guard !pendingDraftDeletions.isEmpty else { return }
+        let previousPending = pendingDraftDeletions
+        let previousLegacy = discardedLegacyDraftIDs
+        var completed: Set<UUID> = []
+        var failure: String?
+        for id in pendingDraftDeletions {
+            do {
+                try draftStore.deleteDraft(conversationID: id)
+                UserDefaults.standard.removeObject(forKey: "PrivateChat.Draft.\(id.uuidString)")
+                completed.insert(id)
+            } catch {
+                failure = "Ein gelöschter Entwurf konnte noch nicht vom Gerät entfernt werden. " + error.localizedDescription
+            }
+        }
+        guard !completed.isEmpty else {
+            if let failure { lastErrorMessage = failure }
+            return
+        }
+        pendingDraftDeletions.subtract(completed)
+        let retainedIDs = Set(conversations.map(\.id))
+        discardedLegacyDraftIDs.formIntersection(retainedIDs.union(pendingDraftDeletions))
+        if !persistConversations() {
+            pendingDraftDeletions = previousPending
+            discardedLegacyDraftIDs = previousLegacy
+        } else if let failure {
+            lastErrorMessage = failure
+        }
+    }
+
+    private func completePendingAttachmentDeletions() {
+        guard !pendingAttachmentDeletions.isEmpty else { return }
+        let previousPending = pendingAttachmentDeletions
         let retained = Set(conversations.flatMap { $0.messages.compactMap { $0.attachment?.id } })
-        for id in Set(removed.map(\.id)) where !retained.contains(id) {
-            do { try attachmentStore.deleteAttachment(id: id) }
-            catch { lastErrorMessage = "Die lokale Anhangsdatei konnte noch nicht gelöscht werden. " + error.localizedDescription }
+        var completed: Set<UUID> = []
+        var failure: String?
+        for id in pendingAttachmentDeletions {
+            // Another message can own the same attachment. Retire this intent
+            // without deleting the file; deletion of its last owner journals
+            // a new intent in that message's history transaction.
+            if retained.contains(id) {
+                completed.insert(id)
+                continue
+            }
+            do {
+                // Attachment stores treat an already absent file as success,
+                // covering a crash after deletion but before journal retirement.
+                try attachmentStore.deleteAttachment(id: id)
+                completed.insert(id)
+            } catch {
+                failure = "Eine lokale Anhangsdatei konnte noch nicht gelöscht werden. Die Bereinigung wird beim nächsten Entsperren erneut versucht. " + error.localizedDescription
+            }
+        }
+        guard !completed.isEmpty else {
+            if let failure { lastErrorMessage = failure }
+            return
+        }
+        pendingAttachmentDeletions.subtract(completed)
+        if !persistConversations() {
+            pendingAttachmentDeletions = previousPending
+            lastErrorMessage = "Die Bestätigung der lokalen Anhangsbereinigung konnte nicht gespeichert werden. " + (lastErrorMessage ?? "")
+        } else if let failure {
+            lastErrorMessage = failure
         }
     }
 
     @discardableResult
     private func persistConversations() -> Bool {
         do {
-            try messageStore.save(conversations)
+            deletionTombstones = deletionTombstones.filter { $0.value.expiresAt > Date() }
+            try messageStore.saveSnapshot(messageSnapshot())
             lastErrorMessage = nil
             return true
         } catch {

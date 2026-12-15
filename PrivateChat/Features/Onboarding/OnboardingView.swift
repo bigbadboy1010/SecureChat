@@ -81,7 +81,6 @@ struct OnboardingView: View {
                 .frame(maxWidth: 580)
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     private func move(to destination: Int) {
@@ -191,6 +190,5 @@ struct BetaDisclaimerView: View {
             .navigationTitle("Vor dem Start")
             .navigationBarTitleDisplayMode(.inline)
         }
-        .preferredColorScheme(.dark)
     }
 }

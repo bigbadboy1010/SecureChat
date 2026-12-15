@@ -1,81 +1,60 @@
-# SecureChat Software Bill of Materials — Sprint 21 (2026-06-24)
+# PrivateRoom dependency and native-artifact evidence
 
-## Scope
+Updated: 13 December 2026. Scope: the iOS client in this repository. Historical references to a WebRTC package or an in-tree RelayServer are not the current client dependency graph.
 
-Design note for the SBOM + dependency-audit pipeline.
-Mirrors Loupe's `docs/SBOM.md`. The two surfaces:
+## Sources of truth
 
-1. **Relay** (`RelayServer/`) — Fastify 5 + zod + pino
-   + @fastify/rate-limit + @fastify/static.
-2. **iOS app** (`ios/PrivateChat.xcodeproj`) — SwiftPM
-   with one dep: `WebRTC` 120.0.0 (Google WebRTC M120,
-   stasel mirror), shared with Loupe's host.
+- `Crypto/PrivateRoomOlm/Cargo.toml` pins vodozemac **0.11.2**.
+- `Crypto/PrivateRoomOlm/Cargo.lock` fixes the complete resolved Rust graph.
+- `Crypto/PrivateRoomOlm/rust-toolchain.toml` fixes **Rust 1.90.0**.
+- `Crypto/PrivateRoomOlm/DEPENDENCIES.json` and `licenses/` retain registry-package metadata and upstream license notices.
+- `scripts/generate-client-sbom.py` reads `cargo metadata --locked`, including resolved dependency edges, rather than assuming an empty SwiftPM dependency list means the application has no dependencies.
 
-## What ships
+The current lock resolves 79 registry packages plus the local bridge. The CycloneDX 1.5 document includes their identities, versions, package URLs, available SPDX expressions, repository links, dependency edges and the lockfile SHA-256. It does not claim to inventory Apple SDK internals or the separately maintained relay. No private local source paths are emitted. Generation also rejects drift between the actual locked packages and the committed dependency/license inventory. The bundled `ThirdPartyCryptoNotices.txt` is generated from that inventory and the full upstream license texts; CI checks it with `scripts/generate-crypto-notices.py --check`. After a reviewed dependency/license update, regenerate it with `python3 scripts/generate-crypto-notices.py`.
 
-- `scripts/sbom-generate.sh` (~ 100 lines) — emits
-  CycloneDX 1.5 JSON for the relay + iOS surface plus a
-  combined `combined.cdx.json`.
-- `scripts/dep-audit.sh` (~ 90 lines) — wraps
-  `npm audit`, exits non-zero at the configured severity
-  threshold, writes `build/audit.json`.
-- `.github/workflows/sbom.yml` — 2-job CI matrix:
-  `sbom` (every push + tag + weekly Mon 06:00 UTC,
-  uploads SBOM as 365-day artifact on release tags) and
-  `audit` (every push, fails on high/critical, uploads
-  90-day report).
+## Running validation
 
-## Current dependency posture
-
-```
-RelayServer production (4 deps):
-  @fastify/rate-limit ^10.3.0  (MIT, Fastify ecosystem)
-  @fastify/static      ^9.1.3   (MIT)
-  fastify              ^5.2.1   (MIT)
-  zod                  ^3.24.2  (MIT)
-
-RelayServer dev (3 deps):
-  @types/node ^22.13.1
-  tsx         ^4.19.2
-  typescript  ^5.7.3
-
-iOS (1 dep):
-  WebRTC      120.0.0  (BSD-3, stasel mirror of Google WebRTC M120)
+```sh
+rustup toolchain install 1.90.0 --profile minimal
+cargo +1.90.0 test --locked --manifest-path Crypto/PrivateRoomOlm/Cargo.toml
+cargo +1.90.0 install cargo-audit --version 0.23.0 --locked
+scripts/dep-audit.sh
+scripts/sbom-generate.sh
+python3 scripts/generate-crypto-notices.py --check
+python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
 ```
 
-`npm audit` last run: **0 vulnerabilities** (24 June 2026).
+`build/audit.json` contains the real cargo-audit result and `build/sbom/privateroom-ios.cdx.json` the complete dependency graph. Audit/network/parser errors retain a failing exit status. There are no ignored advisory IDs or severity exclusions in the new workflow. The legacy shell entry points now route to these real client tools; asking them to audit the absent relay fails with an explicit explanation.
 
-## Why no new tooling
+The `dependencies` workflow runs on pull requests, main pushes, version tags and a weekly schedule, retaining evidence for 90 days. A clean report describes known advisories at its recorded database revision, not absence of all vulnerabilities.
 
-Same rationale as Loupe: `package.json` + `Package.swift`
-are the source of truth. Adding `cyclonedx-bom` / `syft` /
-`grype` would mean another dep to audit + a heavier CI
-image + risk of SBOM drift from the lock file. Reading
-the same files npm/SwiftPM just parsed keeps the SBOM
-honest.
+## Building the cryptographic libraries
 
-## Running locally
+On a trusted Mac with Xcode selected:
 
-```
-scripts/sbom-generate.sh                # writes build/sbom/*.cdx.json
-scripts/dep-audit.sh --fail-on=high     # writes build/audit.json
+```sh
+rustup toolchain install 1.90.0 --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+Crypto/PrivateRoomOlm/build-xcframework.sh /tmp/PrivateRoomOlm-reviewed.xcframework
 ```
 
-The audit exit code is the action: 0 = clean, 1 =
-high/critical advisory found.
+The output path must not already exist. Review the build result, then replace the generated `Vendor/PrivateRoomOlm.xcframework` with that complete framework and record/verify its manifest:
 
-## CI matrix
+```sh
+python3 scripts/crypto-artifacts.py record
+python3 scripts/crypto-artifacts.py verify
+```
 
-| Job | Trigger | Action |
-|---|---|---|
-| `sbom` | every push + tag + weekly Mon 06:00 UTC | generates + validates JSON; uploads 365-day artifact on release tags |
-| `audit` | every push to main | runs `npm audit`; fails on high/critical; uploads 90-day report |
+`record` requires the pinned Rust compiler and a real `xcodebuild -version` result. Schema 2 records a canonical digest of the Rust source tree, header/module map, Cargo files, toolchain declaration, build script and verifier. Every shipped framework file is separately hashed and size-checked. Verification rejects stale source bindings, legacy manifests, missing/extra files, symlinks and modified binaries. The app target runs this verification before compilation, including local builds. Merely editing a version string in an old binary manifest cannot satisfy the gate.
 
-## See also
+The macOS CI workflow builds all three architectures from source, creates and verifies the manifest, saves the complete framework as a commit-named artifact, then runs native tests and unsigned Release compilation. Reviewed generated framework files and the manifest are committed together. Manifest hashes provide consistency evidence, not an independent code-signing or reproducible-build certification.
 
-- `scripts/sbom-generate.sh` — SBOM generator
-- `scripts/dep-audit.sh` — vulnerability audit
-- `.github/workflows/sbom.yml` — CI workflow
-- Loupe's `docs/SBOM.md` — same design note for the
-  Loupe side; the two pipelines are intentionally
-  symmetric so a maintainer who learned one learns both.
+## Patched dependencies in candidate 20
+
+| Package | Previous | Candidate | Reason |
+|---|---:|---:|---|
+| vodozemac | 0.11.1 | 0.11.2 | Upstream security patch within the existing API line |
+| ctutils | 0.4.3 | 0.4.4 | RUSTSEC-2026-0385 |
+| curve25519-dalek | 5.0.0 | 5.1.0 | RUSTSEC-2026-0620 |
+| serde_json | 1.0.154 | 1.0.157 | RUSTSEC-2026-0649, -0650, -0659 |
+
+References: [vodozemac 0.11.2 release](https://github.com/matrix-org/vodozemac/releases/tag/0.11.2), [RustSec advisory database](https://github.com/RustSec/advisory-db). See the dated remediation report for executed evidence and remaining release requirements.
