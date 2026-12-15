@@ -4,6 +4,8 @@ Stand: 13. Dezember 2026. Aktuelle Arbeitsanleitung für den beauftragten Upload
 
 **Aktuelle Wiederaufnahmesperre:** Der Besitzer hat Build 20 erfolgreich archiviert, exportiert und als Distributions-IPA geprüft. Der folgende Apple-Upload meldet **Invalid Export Compliance Code**; der gespeicherte Uploadstatus ist **`uncertain`**. Das am 20.10. hochgeladene Dokument steht aktuell **In Review**, ohne genehmigten Schlüsselwert. Die nachfolgenden Ausführungsbeispiele beschreiben den grundsätzlichen Lieferweg; sie sind **keine Aufforderung, den aktuellen Versuch erneut zu starten**. Zuerst Abschnitt 4 und den zugehörigen Originalbeleg prüfen. Keine State-Datei löschen oder bearbeiten, keinen neuen leeren Workspace als Umgehung anlegen.
 
+**Voraussetzung für jeden Lieferlauf:** Die aktive Apple-Developer-Program-Mitgliedschaft des vorgesehenen Teams und die aktuelle App-Store-Connect-Distributionsberechtigung müssen positiv bestätigt sein. Eine lokal gültige Signatur, ein vorhandenes Profil, die Eigentümerautorisierung oder eine frühere Testerfreigabe ersetzen diesen Nachweis nicht. Bei fehlender Bestätigung, Sperre oder laufender Wiederherstellung der Berechtigung keine Archive-, Export-, Upload- oder Testerzuweisungsläufe für Apple starten; keine alternativen Accounts oder Teams als Umgehung verwenden. Vor Wiederaufnahme die reguläre Berechtigung, den ursprünglichen Uploadzustand und den Export-Compliance-Status separat prüfen. Private Kontokorrespondenz und Fallnummern gehören nicht in dieses öffentliche Repository.
+
 ## 1. Kandidat und technische Freigabe
 
 | Eigenschaft | Sollwert |
